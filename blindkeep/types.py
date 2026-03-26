@@ -1,0 +1,303 @@
+"""TypedDict response types for the BlindKeep API client."""
+
+from __future__ import annotations
+
+from typing import Any, List, Optional
+
+from typing_extensions import TypedDict
+
+
+# ── Auth ──────────────────────────────────────────────────────────────────────
+
+class AuthResponse(TypedDict):
+    token: str
+    user_id: str
+
+
+class MagicLinkAuthResponse(TypedDict):
+    token: str
+    user_id: str
+    needs_password_setup: bool
+
+
+class LookupResponse(TypedDict):
+    exists: bool
+    has_password: bool
+    has_passkeys: bool
+
+
+class ClientParamsResponse(TypedDict):
+    client_salt: list[int]
+    has_recovery: bool
+
+
+class UserProfile(TypedDict):
+    user_id: str
+    email: str
+    email_verified: bool
+    public_key: list[int]
+    encrypted_private_key: list[int]
+    client_salt: list[int]
+    encrypted_master_key: Optional[list[int]]
+    has_recovery: bool
+    created_at: str
+
+
+class RecoveryParamsResponse(TypedDict):
+    recovery_wrapped_master_key: Optional[list[int]]
+    encrypted_private_key: list[int]
+    public_key: list[int]
+    client_salt: list[int]
+    recovery_version: int
+
+
+# ── Items ─────────────────────────────────────────────────────────────────────
+
+class ItemResponse(TypedDict):
+    id: str
+    owner_id: str
+    encrypted_blob: str
+    wrapped_key: list[int]
+    nonce: list[int]
+    item_type: str
+    metadata: Any
+    storage_backend: str
+    size_bytes: int
+    file_blob_key: Optional[str]
+    source: str
+    created_at: str
+    updated_at: str
+
+
+class UploadUrlResponse(TypedDict):
+    upload_url: str
+    s3_key: str
+    balance_warning: Optional[dict[str, Any]]
+
+
+# ── Groups ────────────────────────────────────────────────────────────────────
+
+class GroupResponse(TypedDict):
+    id: str
+    owner_id: str
+    encrypted_blob: str
+    wrapped_key: list[int]
+    nonce: list[int]
+    created_at: str
+    updated_at: str
+
+
+# ── Grants ────────────────────────────────────────────────────────────────────
+
+class GrantResponse(TypedDict):
+    id: str
+    item_id: Optional[str]
+    group_id: Optional[str]
+    grantor_id: str
+    grantee_email: str
+    grantee_id: Optional[str]
+    wrapped_key: list[int]
+    ephemeral_pubkey: list[int]
+    policy: Any
+    status: str
+    view_count: int
+    created_at: str
+    claimed_at: Optional[str]
+    revoked_at: Optional[str]
+    file_wrapped_key: Optional[list[int]]
+    wrapped_item_keys: Optional[Any]
+
+
+class GrantAccessResponse(TypedDict):
+    id: str
+    item_id: Optional[str]
+    grantor_id: str
+    grantee_email: str
+    grantee_id: Optional[str]
+    wrapped_key: list[int]
+    ephemeral_pubkey: list[int]
+    policy: Any
+    status: str
+    view_count: int
+    created_at: str
+    claimed_at: Optional[str]
+    revoked_at: Optional[str]
+    file_wrapped_key: Optional[list[int]]
+    wrapped_item_keys: Optional[Any]
+    encrypted_blob: str
+    nonce: list[int]
+    group: Optional[GroupResponse]
+    group_items: Optional[List[ItemResponse]]
+
+
+# ── Drops ─────────────────────────────────────────────────────────────────────
+
+class DropCreateResponse(TypedDict):
+    id: str
+    expires_at: str
+    nonce: list[int]
+
+
+class DropResponse(TypedDict):
+    id: str
+    nonce: list[int]
+    expires_at: str
+    size_bytes: int
+    claimed: bool
+    drop_key_version: int
+    wrapped_drop_key: Optional[list[int]]
+
+
+class ShareResult(TypedDict):
+    email: str
+    sent: bool
+
+
+# ── Notarization ──────────────────────────────────────────────────────────────
+
+class NotarizationResponse(TypedDict):
+    id: str
+    item_id: Optional[str]
+    content_hash: str
+    blob_hash: Optional[str]
+    tree_index: int
+    tree_root: str
+    signature: str
+    timestamp: str
+    created_at: str
+
+
+class CertificateResponse(TypedDict):
+    version: int
+    notarization_id: str
+    content_hash: str
+    blob_hash: Optional[str]
+    timestamp: str
+    timestamp_millis: int
+    tree_index: int
+    tree_size: int
+    tree_root: str
+    inclusion_proof: list[str]
+    signature: str
+    signing_key: str
+    anchors: list[dict[str, Any]]
+
+
+class VerifyChecks(TypedDict):
+    signature: bool
+    inclusion: bool
+    key_matches: bool
+
+
+class VerifyResult(TypedDict):
+    valid: bool
+    checks: VerifyChecks
+
+
+class NotaryKeyResponse(TypedDict):
+    public_key: str
+    algorithm: str
+
+
+# ── Wills ─────────────────────────────────────────────────────────────────────
+
+class WillResponse(TypedDict):
+    id: str
+    owner_id: str
+    heir_email: str
+    encrypted_will_key: list[int]
+    ephemeral_pubkey: list[int]
+    wrapped_items: Any
+    grace_days: int
+    lookup_key: Optional[str]
+    will_key_version: int
+    created_at: str
+    updated_at: str
+
+
+class HeirAccessResponse(TypedDict):
+    encrypted_will_key: list[int]
+    ephemeral_pubkey: list[int]
+    wrapped_items: Any
+    will_key_version: int
+    items: list[dict[str, Any]]
+
+
+# ── Dead Man's Switch ─────────────────────────────────────────────────────────
+
+class DeadmanStatus(TypedDict):
+    enabled: bool
+    interval_days: int
+    last_checkin_at: Optional[str]
+
+
+# ── Passkeys ──────────────────────────────────────────────────────────────────
+
+class PasskeyInfo(TypedDict):
+    id: str
+    name: str
+    has_prf: bool
+    created_at: str
+    transports: list[str]
+
+
+# ── Billing ───────────────────────────────────────────────────────────────────
+
+class BalanceResponse(TypedDict):
+    gb_year_balance: float
+    reserved_gb_years: float
+    available_gb_years: float
+    burn_rate_gb: float
+    estimated_years_remaining: float
+    estimated_hours_remaining: float
+    grace_expires_at: Optional[str]
+    mbhour_balance: float
+    burn_rate_mb: float
+
+
+class TopupEntry(TypedDict):
+    id: str
+    owner_id: str
+    credited_by: str
+    mbhours_added: float
+    stripe_payment_id: Optional[str]
+    created_at: str
+
+
+class CheckoutResponse(TypedDict):
+    checkout_url: str
+
+
+# ── Audit ─────────────────────────────────────────────────────────────────────
+
+class AuditEntry(TypedDict):
+    id: str
+    actor_id: Optional[str]
+    action: str
+    resource_type: str
+    resource_id: str
+    details: Optional[Any]
+    ip_address: Optional[str]
+    created_at: str
+
+
+# ── Dead Drop Inboxes ────────────────────────────────────────────────────────
+
+class InboxResponse(TypedDict):
+    id: str
+    slug: Optional[str]
+    label: str
+    active: bool
+    created_at: str
+
+
+class InboxInfoResponse(TypedDict):
+    id: str
+    label: str
+    public_key: list[int]
+
+
+class SenderUploadResponse(TypedDict):
+    upload_url: str
+    s3_key: str
+    inbox_id: str

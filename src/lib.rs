@@ -1,0 +1,278 @@
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyDict};
+
+fn to_key32(bytes: &[u8], name: &str) -> PyResult<[u8; 32]> {
+    bytes
+        .try_into()
+        .map_err(|_| PyValueError::new_err(format!("{name} must be 32 bytes")))
+}
+
+fn to_key64(bytes: &[u8], name: &str) -> PyResult<[u8; 64]> {
+    bytes
+        .try_into()
+        .map_err(|_| PyValueError::new_err(format!("{name} must be 64 bytes")))
+}
+
+fn crypto_err(e: vault_core::crypto::CryptoError) -> PyErr {
+    PyValueError::new_err(e.to_string())
+}
+
+#[pyfunction]
+fn derive_key<'py>(py: Python<'py>, password: &str, salt: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    let master =
+        vault_core::crypto::derive_master_key(password.as_bytes(), salt).map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, master.as_bytes()))
+}
+
+#[pyfunction]
+fn derive_key_legacy<'py>(
+    py: Python<'py>,
+    password: &str,
+    salt: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let master = vault_core::crypto::derive_master_key_legacy(password.as_bytes(), salt)
+        .map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, master.as_bytes()))
+}
+
+#[pyfunction]
+fn derive_subkey<'py>(
+    py: Python<'py>,
+    master_key: &[u8],
+    info: &str,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let key_arr = to_key32(master_key, "master_key")?;
+    let master = vault_core::crypto::MasterKey::from_bytes(key_arr);
+    let subkey =
+        vault_core::crypto::derive_subkey(&master, info.as_bytes()).map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &subkey))
+}
+
+#[pyfunction]
+fn derive_subkey_salted<'py>(
+    py: Python<'py>,
+    master_key: &[u8],
+    salt: &[u8],
+    info: &str,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let key_arr = to_key32(master_key, "master_key")?;
+    let master = vault_core::crypto::MasterKey::from_bytes(key_arr);
+    let subkey = vault_core::crypto::derive_subkey_salted(&master, salt, info.as_bytes())
+        .map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &subkey))
+}
+
+#[pyfunction]
+fn generate_keypair(py: Python<'_>) -> PyResult<Py<PyDict>> {
+    use x25519_dalek::{PublicKey, StaticSecret};
+
+    let secret = StaticSecret::random_from_rng(rand::thread_rng());
+    let public = PublicKey::from(&secret);
+
+    let dict = PyDict::new_bound(py);
+    dict.set_item("private_key", PyBytes::new_bound(py, &secret.to_bytes()))?;
+    dict.set_item("public_key", PyBytes::new_bound(py, public.as_bytes()))?;
+    Ok(dict.into())
+}
+
+#[pyfunction]
+fn generate_random_key<'py>(py: Python<'py>) -> Bound<'py, PyBytes> {
+    use rand::RngCore;
+    let mut key = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut key);
+    PyBytes::new_bound(py, &key)
+}
+
+#[pyfunction]
+fn encrypt(py: Python<'_>, key: &[u8], plaintext: &[u8]) -> PyResult<Py<PyDict>> {
+    let key_arr = to_key32(key, "key")?;
+    let payload = vault_core::crypto::encrypt_item(&key_arr, plaintext).map_err(crypto_err)?;
+
+    let dict = PyDict::new_bound(py);
+    dict.set_item("ciphertext", PyBytes::new_bound(py, &payload.ciphertext))?;
+    dict.set_item("nonce", PyBytes::new_bound(py, &payload.nonce))?;
+    Ok(dict.into())
+}
+
+#[pyfunction]
+fn decrypt<'py>(
+    py: Python<'py>,
+    key: &[u8],
+    ciphertext: &[u8],
+    nonce: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let key_arr = to_key32(key, "key")?;
+    let plain = vault_core::crypto::decrypt_item(&key_arr, ciphertext, nonce).map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &plain))
+}
+
+#[pyfunction]
+fn encrypt_v1(
+    py: Python<'_>,
+    key: &[u8],
+    plaintext: &[u8],
+    aad: &[u8],
+) -> PyResult<Py<PyDict>> {
+    let key_arr = to_key32(key, "key")?;
+    let payload =
+        vault_core::crypto::encrypt_item_v1(&key_arr, plaintext, aad).map_err(crypto_err)?;
+
+    let dict = PyDict::new_bound(py);
+    dict.set_item("ciphertext", PyBytes::new_bound(py, &payload.ciphertext))?;
+    dict.set_item("nonce", PyBytes::new_bound(py, &payload.nonce))?;
+    Ok(dict.into())
+}
+
+#[pyfunction]
+fn decrypt_auto<'py>(
+    py: Python<'py>,
+    key: &[u8],
+    ciphertext: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let key_arr = to_key32(key, "key")?;
+    let plain = vault_core::crypto::decrypt_item_auto(&key_arr, ciphertext, nonce, aad)
+        .map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &plain))
+}
+
+#[pyfunction]
+fn wrap_key_for_recipient(
+    py: Python<'_>,
+    item_key: &[u8],
+    recipient_pubkey: &[u8],
+) -> PyResult<Py<PyDict>> {
+    let ik = to_key32(item_key, "item_key")?;
+    let pk = to_key32(recipient_pubkey, "recipient_pubkey")?;
+
+    let wrapped = vault_core::crypto::wrap_key_for_recipient(&ik, &pk).map_err(crypto_err)?;
+
+    let dict = PyDict::new_bound(py);
+    dict.set_item("wrapped_key", PyBytes::new_bound(py, &wrapped.wrapped_key))?;
+    dict.set_item(
+        "ephemeral_pubkey",
+        PyBytes::new_bound(py, &wrapped.ephemeral_pubkey),
+    )?;
+    dict.set_item("nonce", PyBytes::new_bound(py, &wrapped.nonce))?;
+    Ok(dict.into())
+}
+
+#[pyfunction]
+fn unwrap_key<'py>(
+    py: Python<'py>,
+    privkey: &[u8],
+    ephemeral_pub: &[u8],
+    wrapped: &[u8],
+    nonce: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let sk = to_key32(privkey, "privkey")?;
+    let ep = to_key32(ephemeral_pub, "ephemeral_pub")?;
+
+    let key = vault_core::crypto::unwrap_key(&sk, &ep, wrapped, nonce).map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &key))
+}
+
+#[pyfunction]
+fn wrap_key_for_recipient_v1(
+    py: Python<'_>,
+    item_key: &[u8],
+    recipient_pubkey: &[u8],
+) -> PyResult<Py<PyDict>> {
+    let ik = to_key32(item_key, "item_key")?;
+    let pk = to_key32(recipient_pubkey, "recipient_pubkey")?;
+
+    let wrapped = vault_core::crypto::wrap_key_for_recipient_v1(&ik, &pk).map_err(crypto_err)?;
+
+    let dict = PyDict::new_bound(py);
+    dict.set_item("wrapped_key", PyBytes::new_bound(py, &wrapped.wrapped_key))?;
+    dict.set_item(
+        "ephemeral_pubkey",
+        PyBytes::new_bound(py, &wrapped.ephemeral_pubkey),
+    )?;
+    dict.set_item("nonce", PyBytes::new_bound(py, &wrapped.nonce))?;
+    Ok(dict.into())
+}
+
+#[pyfunction]
+fn unwrap_key_v1<'py>(
+    py: Python<'py>,
+    privkey: &[u8],
+    ephemeral_pub: &[u8],
+    wrapped: &[u8],
+    nonce: &[u8],
+    recipient_pubkey: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let sk = to_key32(privkey, "privkey")?;
+    let ep = to_key32(ephemeral_pub, "ephemeral_pub")?;
+    let rpk = to_key32(recipient_pubkey, "recipient_pubkey")?;
+
+    let key =
+        vault_core::crypto::unwrap_key_v1(&sk, &ep, wrapped, nonce, &rpk).map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &key))
+}
+
+#[pyfunction]
+fn check_policy(policy_json: &str, view_count: i32, operation: &str) -> PyResult<bool> {
+    let policy: vault_core::Policy =
+        serde_json::from_str(policy_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(policy.is_access_allowed(
+        chrono::Utc::now(),
+        view_count,
+        None,
+        operation,
+        None,
+    ))
+}
+
+#[pyfunction]
+fn sha256<'py>(py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(data);
+    PyBytes::new_bound(py, &hash)
+}
+
+#[pyfunction]
+fn verify_notarization(
+    pubkey: &[u8],
+    content_hash: &[u8],
+    timestamp_millis: i64,
+    tree_root: &[u8],
+    signature: &[u8],
+) -> PyResult<bool> {
+    let pk = to_key32(pubkey, "pubkey")?;
+    let ch = to_key32(content_hash, "content_hash")?;
+    let tr = to_key32(tree_root, "tree_root")?;
+    let sig = to_key64(signature, "signature")?;
+
+    Ok(vault_core::crypto::verify_notarization_signature(
+        &pk,
+        &ch,
+        timestamp_millis,
+        &tr,
+        &sig,
+    ))
+}
+
+#[pymodule]
+fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(derive_key, m)?)?;
+    m.add_function(wrap_pyfunction!(derive_key_legacy, m)?)?;
+    m.add_function(wrap_pyfunction!(derive_subkey, m)?)?;
+    m.add_function(wrap_pyfunction!(derive_subkey_salted, m)?)?;
+    m.add_function(wrap_pyfunction!(generate_keypair, m)?)?;
+    m.add_function(wrap_pyfunction!(generate_random_key, m)?)?;
+    m.add_function(wrap_pyfunction!(encrypt, m)?)?;
+    m.add_function(wrap_pyfunction!(decrypt, m)?)?;
+    m.add_function(wrap_pyfunction!(encrypt_v1, m)?)?;
+    m.add_function(wrap_pyfunction!(decrypt_auto, m)?)?;
+    m.add_function(wrap_pyfunction!(wrap_key_for_recipient, m)?)?;
+    m.add_function(wrap_pyfunction!(unwrap_key, m)?)?;
+    m.add_function(wrap_pyfunction!(wrap_key_for_recipient_v1, m)?)?;
+    m.add_function(wrap_pyfunction!(unwrap_key_v1, m)?)?;
+    m.add_function(wrap_pyfunction!(check_policy, m)?)?;
+    m.add_function(wrap_pyfunction!(sha256, m)?)?;
+    m.add_function(wrap_pyfunction!(verify_notarization, m)?)?;
+    Ok(())
+}
