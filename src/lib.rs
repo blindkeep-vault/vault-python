@@ -67,7 +67,7 @@ fn derive_subkey_salted<'py>(
 fn generate_keypair(py: Python<'_>) -> PyResult<Py<PyDict>> {
     use x25519_dalek::{PublicKey, StaticSecret};
 
-    let secret = StaticSecret::random_from_rng(rand::thread_rng());
+    let secret = StaticSecret::random_from_rng(rand::rngs::OsRng);
     let public = PublicKey::from(&secret);
 
     let dict = PyDict::new_bound(py);
@@ -80,7 +80,7 @@ fn generate_keypair(py: Python<'_>) -> PyResult<Py<PyDict>> {
 fn generate_random_key<'py>(py: Python<'py>) -> Bound<'py, PyBytes> {
     use rand::RngCore;
     let mut key = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut key);
+    rand::rngs::OsRng.fill_bytes(&mut key);
     PyBytes::new_bound(py, &key)
 }
 
