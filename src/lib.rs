@@ -214,6 +214,50 @@ fn unwrap_key_v1<'py>(
 }
 
 #[pyfunction]
+fn wrap_key_for_grant(py: Python<'_>, item_key: &[u8], recipient_pubkey: &[u8]) -> PyResult<Py<PyDict>> {
+    let ik = to_key32(item_key, "item_key")?;
+    let pk = to_key32(recipient_pubkey, "recipient_pubkey")?;
+
+    let (grant_wrapped_key, ephemeral_pubkey) =
+        vault_core::crypto::wrap_key_for_grant(&ik, &pk).map_err(crypto_err)?;
+
+    let dict = PyDict::new_bound(py);
+    dict.set_item("grant_wrapped_key", PyBytes::new_bound(py, &grant_wrapped_key))?;
+    dict.set_item("ephemeral_pubkey", PyBytes::new_bound(py, &ephemeral_pubkey))?;
+    Ok(dict.into())
+}
+
+#[pyfunction]
+fn unwrap_grant_key<'py>(
+    py: Python<'py>,
+    privkey: &[u8],
+    ephemeral_pub: &[u8],
+    grant_wrapped_key: &[u8],
+    recipient_pubkey: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let sk = to_key32(privkey, "privkey")?;
+    let ep = to_key32(ephemeral_pub, "ephemeral_pub")?;
+    let rpk = to_key32(recipient_pubkey, "recipient_pubkey")?;
+
+    let key = vault_core::crypto::unwrap_grant_key(&sk, &ep, grant_wrapped_key, &rpk)
+        .map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &key))
+}
+
+#[pyfunction]
+fn decrypt_private_key<'py>(
+    py: Python<'py>,
+    enc_key: &[u8],
+    encrypted_private_key: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let ek = to_key32(enc_key, "enc_key")?;
+
+    let key = vault_core::crypto::decrypt_private_key(&ek, encrypted_private_key)
+        .map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &key))
+}
+
+#[pyfunction]
 fn check_policy(policy_json: &str, view_count: i32, operation: &str) -> PyResult<bool> {
     let policy: vault_core::Policy =
         serde_json::from_str(policy_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -234,21 +278,27 @@ fn sha256<'py>(py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
 }
 
 #[pyfunction]
+#[pyo3(signature = (pubkey, content_hash, timestamp_millis, tree_root, signature, blob_hash=None))]
 fn verify_notarization(
     pubkey: &[u8],
     content_hash: &[u8],
     timestamp_millis: i64,
     tree_root: &[u8],
     signature: &[u8],
+    blob_hash: Option<&[u8]>,
 ) -> PyResult<bool> {
     let pk = to_key32(pubkey, "pubkey")?;
     let ch = to_key32(content_hash, "content_hash")?;
     let tr = to_key32(tree_root, "tree_root")?;
     let sig = to_key64(signature, "signature")?;
+    let bh = blob_hash
+        .map(|b| to_key32(b, "blob_hash"))
+        .transpose()?;
 
     Ok(vault_core::crypto::verify_notarization_signature(
         &pk,
         &ch,
+        bh.as_ref(),
         timestamp_millis,
         &tr,
         &sig,
@@ -271,6 +321,9 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(unwrap_key, m)?)?;
     m.add_function(wrap_pyfunction!(wrap_key_for_recipient_v1, m)?)?;
     m.add_function(wrap_pyfunction!(unwrap_key_v1, m)?)?;
+    m.add_function(wrap_pyfunction!(wrap_key_for_grant, m)?)?;
+    m.add_function(wrap_pyfunction!(unwrap_grant_key, m)?)?;
+    m.add_function(wrap_pyfunction!(decrypt_private_key, m)?)?;
     m.add_function(wrap_pyfunction!(check_policy, m)?)?;
     m.add_function(wrap_pyfunction!(sha256, m)?)?;
     m.add_function(wrap_pyfunction!(verify_notarization, m)?)?;
