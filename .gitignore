@@ -14,5 +14,8 @@ Cargo.lock
 .idea/
 .vscode/
 
+# Docs build output
+site/
+
 # OS
 .DS_Store

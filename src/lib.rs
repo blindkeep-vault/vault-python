@@ -46,7 +46,7 @@ fn derive_subkey<'py>(
     let master = vault_core::crypto::MasterKey::from_bytes(key_arr);
     let subkey =
         vault_core::crypto::derive_subkey(&master, info.as_bytes()).map_err(crypto_err)?;
-    Ok(PyBytes::new_bound(py, &subkey))
+    Ok(PyBytes::new_bound(py, subkey.as_ref()))
 }
 
 #[pyfunction]
@@ -60,7 +60,7 @@ fn derive_subkey_salted<'py>(
     let master = vault_core::crypto::MasterKey::from_bytes(key_arr);
     let subkey = vault_core::crypto::derive_subkey_salted(&master, salt, info.as_bytes())
         .map_err(crypto_err)?;
-    Ok(PyBytes::new_bound(py, &subkey))
+    Ok(PyBytes::new_bound(py, subkey.as_ref()))
 }
 
 #[pyfunction]
@@ -171,7 +171,7 @@ fn unwrap_key<'py>(
     let ep = to_key32(ephemeral_pub, "ephemeral_pub")?;
 
     let key = vault_core::crypto::unwrap_key(&sk, &ep, wrapped, nonce).map_err(crypto_err)?;
-    Ok(PyBytes::new_bound(py, &key))
+    Ok(PyBytes::new_bound(py, key.as_ref()))
 }
 
 #[pyfunction]
@@ -254,7 +254,7 @@ fn decrypt_private_key<'py>(
 
     let key = vault_core::crypto::decrypt_private_key(&ek, encrypted_private_key)
         .map_err(crypto_err)?;
-    Ok(PyBytes::new_bound(py, &key))
+    Ok(PyBytes::new_bound(py, key.as_ref()))
 }
 
 #[pyfunction]
@@ -305,6 +305,105 @@ fn verify_notarization(
     ))
 }
 
+// ── Padding ─────────────────────────────────────────────────────────────
+
+#[pyfunction]
+fn pad_plaintext<'py>(py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
+    let padded = vault_core::padding::pad_plaintext(data);
+    PyBytes::new_bound(py, &padded)
+}
+
+#[pyfunction]
+fn unpad_plaintext<'py>(py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
+    let unpadded = vault_core::padding::unpad(data);
+    PyBytes::new_bound(py, unpadded)
+}
+
+// ── Drops ───────────────────────────────────────────────────────────────
+
+#[pyfunction]
+fn generate_bip39_mnemonic() -> String {
+    vault_core::drops::generate_bip39_mnemonic()
+}
+
+#[pyfunction]
+fn normalize_mnemonic(mnemonic: &str) -> String {
+    vault_core::drops::normalize_mnemonic(mnemonic)
+}
+
+#[pyfunction]
+fn derive_drop_lookup_key(mnemonic: &str) -> String {
+    vault_core::drops::derive_drop_lookup_key(mnemonic)
+}
+
+#[pyfunction]
+fn derive_drop_wrapping_key<'py>(
+    py: Python<'py>,
+    mnemonic: &str,
+    version: i32,
+) -> Bound<'py, PyBytes> {
+    let key = vault_core::drops::derive_drop_wrapping_key(mnemonic, version);
+    PyBytes::new_bound(py, &*key)
+}
+
+#[pyfunction]
+fn wrap_drop_key<'py>(
+    py: Python<'py>,
+    wrapping_key: &[u8],
+    drop_key: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let wk = to_key32(wrapping_key, "wrapping_key")?;
+    let dk = to_key32(drop_key, "drop_key")?;
+    let wrapped = vault_core::drops::wrap_drop_key(&wk, &dk).map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &wrapped))
+}
+
+#[pyfunction]
+fn unwrap_drop_key<'py>(
+    py: Python<'py>,
+    wrapping_key: &[u8],
+    wrapped: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let wk = to_key32(wrapping_key, "wrapping_key")?;
+    let key = vault_core::drops::unwrap_drop_key(&wk, wrapped).map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &*key))
+}
+
+// ── API Key Helpers ─────────────────────────────────────────────────────
+
+#[pyfunction]
+fn parse_api_key(py: Python<'_>, raw_key: &str) -> PyResult<Py<PyDict>> {
+    let (prefix, secret) = vault_core::unlock::parse_api_key(raw_key)
+        .map_err(|e| PyValueError::new_err(format!("{}", e)))?;
+    let dict = PyDict::new_bound(py);
+    dict.set_item("prefix", prefix)?;
+    dict.set_item("secret", PyBytes::new_bound(py, &*secret))?;
+    Ok(dict.into())
+}
+
+#[pyfunction]
+fn derive_api_key_keys(py: Python<'_>, secret: &[u8]) -> PyResult<Py<PyDict>> {
+    let s = to_key32(secret, "secret")?;
+    let (wrapping_key, auth_key) =
+        vault_core::crypto::derive_api_key_keys(&s).map_err(crypto_err)?;
+    let dict = PyDict::new_bound(py);
+    dict.set_item("wrapping_key", PyBytes::new_bound(py, &*wrapping_key))?;
+    dict.set_item("auth_key", PyBytes::new_bound(py, &*auth_key))?;
+    Ok(dict.into())
+}
+
+#[pyfunction]
+fn wrap_master_key<'py>(
+    py: Python<'py>,
+    wrapping_key: &[u8],
+    master_key: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let wk = to_key32(wrapping_key, "wrapping_key")?;
+    let mk = vault_core::crypto::MasterKey::from_bytes(to_key32(master_key, "master_key")?);
+    let wrapped = vault_core::crypto::wrap_master_key(&wk, &mk).map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &wrapped))
+}
+
 #[pymodule]
 fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(derive_key, m)?)?;
@@ -327,5 +426,19 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(check_policy, m)?)?;
     m.add_function(wrap_pyfunction!(sha256, m)?)?;
     m.add_function(wrap_pyfunction!(verify_notarization, m)?)?;
+    // Padding
+    m.add_function(wrap_pyfunction!(pad_plaintext, m)?)?;
+    m.add_function(wrap_pyfunction!(unpad_plaintext, m)?)?;
+    // Drops
+    m.add_function(wrap_pyfunction!(generate_bip39_mnemonic, m)?)?;
+    m.add_function(wrap_pyfunction!(normalize_mnemonic, m)?)?;
+    m.add_function(wrap_pyfunction!(derive_drop_lookup_key, m)?)?;
+    m.add_function(wrap_pyfunction!(derive_drop_wrapping_key, m)?)?;
+    m.add_function(wrap_pyfunction!(wrap_drop_key, m)?)?;
+    m.add_function(wrap_pyfunction!(unwrap_drop_key, m)?)?;
+    // API key helpers
+    m.add_function(wrap_pyfunction!(parse_api_key, m)?)?;
+    m.add_function(wrap_pyfunction!(derive_api_key_keys, m)?)?;
+    m.add_function(wrap_pyfunction!(wrap_master_key, m)?)?;
     Ok(())
 }

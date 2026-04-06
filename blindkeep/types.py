@@ -10,28 +10,38 @@ from typing_extensions import TypedDict
 # ── Auth ──────────────────────────────────────────────────────────────────────
 
 class AuthResponse(TypedDict):
+    """Response from login or register endpoints."""
+
     token: str
     user_id: str
 
 
 class MagicLinkAuthResponse(TypedDict):
+    """Response from magic link verification."""
+
     token: str
     user_id: str
     needs_password_setup: bool
 
 
 class LookupResponse(TypedDict):
+    """Response from account lookup (checks if user exists and auth methods)."""
+
     exists: bool
     has_password: bool
     has_passkeys: bool
 
 
 class ClientParamsResponse(TypedDict):
+    """Client-side key derivation parameters for an account."""
+
     client_salt: list[int]
     has_recovery: bool
 
 
 class UserProfile(TypedDict):
+    """Authenticated user's profile with encrypted key material."""
+
     user_id: str
     email: str
     email_verified: bool
@@ -44,6 +54,8 @@ class UserProfile(TypedDict):
 
 
 class RecoveryParamsResponse(TypedDict):
+    """Parameters needed to perform account recovery."""
+
     recovery_wrapped_master_key: Optional[list[int]]
     encrypted_private_key: list[int]
     public_key: list[int]
@@ -54,6 +66,8 @@ class RecoveryParamsResponse(TypedDict):
 # ── Items ─────────────────────────────────────────────────────────────────────
 
 class ItemResponse(TypedDict):
+    """An encrypted vault item (secret or file)."""
+
     id: str
     owner_id: str
     encrypted_blob: str
@@ -70,6 +84,8 @@ class ItemResponse(TypedDict):
 
 
 class UploadUrlResponse(TypedDict):
+    """Pre-signed upload URL for file storage."""
+
     upload_url: str
     s3_key: str
     balance_warning: Optional[dict[str, Any]]
@@ -78,6 +94,8 @@ class UploadUrlResponse(TypedDict):
 # ── Groups ────────────────────────────────────────────────────────────────────
 
 class GroupResponse(TypedDict):
+    """An encrypted group (collection of items)."""
+
     id: str
     owner_id: str
     encrypted_blob: str
@@ -90,6 +108,8 @@ class GroupResponse(TypedDict):
 # ── Grants ────────────────────────────────────────────────────────────────────
 
 class GrantResponse(TypedDict):
+    """A sharing grant (item or group shared with another user)."""
+
     id: str
     item_id: Optional[str]
     group_id: Optional[str]
@@ -109,6 +129,8 @@ class GrantResponse(TypedDict):
 
 
 class GrantAccessResponse(TypedDict):
+    """Full grant data including the encrypted blob for decryption."""
+
     id: str
     item_id: Optional[str]
     grantor_id: str
@@ -133,12 +155,16 @@ class GrantAccessResponse(TypedDict):
 # ── Drops ─────────────────────────────────────────────────────────────────────
 
 class DropCreateResponse(TypedDict):
+    """Response from creating an anonymous drop."""
+
     id: str
     expires_at: str
     nonce: list[int]
 
 
 class DropResponse(TypedDict):
+    """An anonymous encrypted drop."""
+
     id: str
     nonce: list[int]
     expires_at: str
@@ -149,6 +175,8 @@ class DropResponse(TypedDict):
 
 
 class ShareResult(TypedDict):
+    """Result of sending a drop share notification email."""
+
     email: str
     sent: bool
 
@@ -156,6 +184,8 @@ class ShareResult(TypedDict):
 # ── Notarization ──────────────────────────────────────────────────────────────
 
 class NotarizationResponse(TypedDict):
+    """A notarization record (timestamped content hash)."""
+
     id: str
     item_id: Optional[str]
     content_hash: str
@@ -168,6 +198,8 @@ class NotarizationResponse(TypedDict):
 
 
 class CertificateResponse(TypedDict):
+    """A notarization certificate with Merkle proof and signature."""
+
     version: int
     notarization_id: str
     content_hash: str
@@ -184,17 +216,23 @@ class CertificateResponse(TypedDict):
 
 
 class VerifyChecks(TypedDict):
+    """Individual verification checks for a notarization certificate."""
+
     signature: bool
     inclusion: bool
     key_matches: bool
 
 
 class VerifyResult(TypedDict):
+    """Result of verifying a notarization certificate."""
+
     valid: bool
     checks: VerifyChecks
 
 
 class NotaryKeyResponse(TypedDict):
+    """The notary's public signing key."""
+
     public_key: str
     algorithm: str
 
@@ -202,6 +240,8 @@ class NotaryKeyResponse(TypedDict):
 # ── Wills ─────────────────────────────────────────────────────────────────────
 
 class WillResponse(TypedDict):
+    """A digital will configuration."""
+
     id: str
     owner_id: str
     heir_email: str
@@ -216,6 +256,8 @@ class WillResponse(TypedDict):
 
 
 class HeirAccessResponse(TypedDict):
+    """Data returned when an heir accesses a triggered will."""
+
     encrypted_will_key: list[int]
     ephemeral_pubkey: list[int]
     wrapped_items: Any
@@ -226,6 +268,8 @@ class HeirAccessResponse(TypedDict):
 # ── Dead Man's Switch ─────────────────────────────────────────────────────────
 
 class DeadmanStatus(TypedDict):
+    """Dead man's switch status and configuration."""
+
     enabled: bool
     interval_days: int
     last_checkin_at: Optional[str]
@@ -234,6 +278,8 @@ class DeadmanStatus(TypedDict):
 # ── Passkeys ──────────────────────────────────────────────────────────────────
 
 class PasskeyInfo(TypedDict):
+    """A registered WebAuthn passkey."""
+
     id: str
     name: str
     has_prf: bool
@@ -244,6 +290,8 @@ class PasskeyInfo(TypedDict):
 # ── Billing ───────────────────────────────────────────────────────────────────
 
 class BalanceResponse(TypedDict):
+    """Storage balance and burn rate information."""
+
     gb_year_balance: float
     reserved_gb_years: float
     available_gb_years: float
@@ -256,6 +304,8 @@ class BalanceResponse(TypedDict):
 
 
 class TopupEntry(TypedDict):
+    """A billing top-up / credit entry."""
+
     id: str
     owner_id: str
     credited_by: str
@@ -265,12 +315,16 @@ class TopupEntry(TypedDict):
 
 
 class CheckoutResponse(TypedDict):
+    """Stripe checkout session URL for purchasing storage."""
+
     checkout_url: str
 
 
 # ── Audit ─────────────────────────────────────────────────────────────────────
 
 class AuditEntry(TypedDict):
+    """An entry in the audit log."""
+
     id: str
     actor_id: Optional[str]
     action: str
@@ -281,9 +335,39 @@ class AuditEntry(TypedDict):
     created_at: str
 
 
+# ── API Keys ─────────────────────────────────────────────────────────────────
+
+class ApiKeyResponse(TypedDict):
+    """A programmatic API key."""
+
+    id: str
+    name: str
+    key_prefix: str
+    scoped: bool
+    read_only: bool
+    public_key: Optional[list[int]]
+    last_used_at: Optional[str]
+    expires_at: Optional[str]
+    created_at: str
+
+
+class ApiKeyGrantResponse(TypedDict):
+    """A scoped API key's access grant to a specific item."""
+
+    id: str
+    api_key_id: str
+    item_id: str
+    wrapped_key: list[int]
+    ephemeral_pubkey: list[int]
+    nonce: list[int]
+    created_at: str
+
+
 # ── Dead Drop Inboxes ────────────────────────────────────────────────────────
 
 class InboxResponse(TypedDict):
+    """A dead drop inbox owned by the user."""
+
     id: str
     slug: Optional[str]
     label: str
@@ -292,12 +376,16 @@ class InboxResponse(TypedDict):
 
 
 class InboxInfoResponse(TypedDict):
+    """Public info for a dead drop inbox (used by senders)."""
+
     id: str
     label: str
     public_key: list[int]
 
 
 class SenderUploadResponse(TypedDict):
+    """Pre-signed upload URL for sending to a dead drop inbox."""
+
     upload_url: str
     s3_key: str
     inbox_id: str

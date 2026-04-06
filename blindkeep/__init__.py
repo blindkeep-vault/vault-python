@@ -5,24 +5,41 @@ from blindkeep.blindkeep import (  # type: ignore[import]
     check_policy,
     decrypt,
     decrypt_auto,
+    decrypt_private_key,
+    derive_api_key_keys,
+    derive_drop_lookup_key,
+    derive_drop_wrapping_key,
     derive_key,
     derive_key_legacy,
     derive_subkey,
     derive_subkey_salted,
     encrypt,
     encrypt_v1,
+    generate_bip39_mnemonic,
     generate_keypair,
     generate_random_key,
+    normalize_mnemonic,
+    pad_plaintext,
+    parse_api_key,
     sha256,
+    unpad_plaintext,
+    unwrap_drop_key,
+    unwrap_grant_key,
     unwrap_key,
     unwrap_key_v1,
     verify_notarization,
+    wrap_drop_key,
+    wrap_key_for_grant,
     wrap_key_for_recipient,
     wrap_key_for_recipient_v1,
+    wrap_master_key,
 )
 
 # Export API client classes
 from blindkeep.client import AsyncVaultClient, VaultAPIError, VaultClient
+
+# Export high-level helper
+from blindkeep.vault import AsyncVault, Vault, VaultError
 
 __all__ = [
     # Crypto primitives
@@ -40,11 +57,32 @@ __all__ = [
     "unwrap_key",
     "wrap_key_for_recipient_v1",
     "unwrap_key_v1",
+    "wrap_key_for_grant",
+    "unwrap_grant_key",
+    "decrypt_private_key",
     "check_policy",
     "sha256",
     "verify_notarization",
+    # Padding
+    "pad_plaintext",
+    "unpad_plaintext",
+    # Drops
+    "generate_bip39_mnemonic",
+    "normalize_mnemonic",
+    "derive_drop_lookup_key",
+    "derive_drop_wrapping_key",
+    "wrap_drop_key",
+    "unwrap_drop_key",
+    # API key helpers
+    "parse_api_key",
+    "derive_api_key_keys",
+    "wrap_master_key",
     # Client
     "VaultClient",
     "AsyncVaultClient",
     "VaultAPIError",
+    # High-level helper
+    "Vault",
+    "AsyncVault",
+    "VaultError",
 ]
