@@ -34,9 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import blindkeep as _crypto
-from blindkeep.client import VaultClient, VaultAPIError
-
-_DEFAULT_URL = "https://api.blindkeep.com"
+from blindkeep.client import VaultClient, VaultAPIError, DEFAULT_API_URL
 
 
 class VaultError(Exception):
@@ -82,7 +80,7 @@ class Vault:
         cls,
         email: str,
         password: str,
-        base_url: str = _DEFAULT_URL,
+        base_url: str = DEFAULT_API_URL,
     ) -> Vault:
         """Log in with *email* and *password*, returning an unlocked Vault.
 
@@ -141,7 +139,7 @@ class Vault:
         cls,
         email: str,
         password: str,
-        base_url: str = _DEFAULT_URL,
+        base_url: str = DEFAULT_API_URL,
     ) -> Vault:
         """Create a new account and return an unlocked Vault.
 
@@ -193,7 +191,7 @@ class Vault:
     def from_api_key(
         cls,
         api_key: str,
-        base_url: str = _DEFAULT_URL,
+        base_url: str = DEFAULT_API_URL,
     ) -> Vault:
         """Authenticate with a ``vk_``-prefixed API key.
 
@@ -272,6 +270,22 @@ class Vault:
 
     # ── Secrets (text) ───────────────────────────────────────────────────
 
+    def _encrypt_and_wrap(self, item_key: bytes, plaintext: bytes) -> tuple[str, list, list]:
+        """Encrypt plaintext with item_key and wrap the item_key with the user's enc_key.
+
+        Returns:
+            (blob_b64, wrapped_key_list, nonce_list) ready for create_item().
+        """
+        blob_aad = f"item:{self.user_id}".encode()
+        enc_blob = _crypto.encrypt_v1(item_key, plaintext, blob_aad)
+        blob_data = b"\x01" + enc_blob["nonce"] + enc_blob["ciphertext"]
+        blob_b64 = base64.b64encode(blob_data).decode()
+
+        wrap_aad = f"wrap:{self.user_id}".encode()
+        wrapped = _crypto.encrypt_v1(self._enc_key, item_key, wrap_aad)
+
+        return blob_b64, list(wrapped["ciphertext"]), list(wrapped["nonce"])
+
     def put(self, label: str, value: str) -> str:
         """Store a text secret. Returns the item ID.
 
@@ -291,18 +305,11 @@ class Vault:
         padded = _pad_plaintext(blob_json)
 
         item_key = _crypto.generate_random_key()
-
-        blob_aad = f"item:{self.user_id}".encode()
-        enc_blob = _crypto.encrypt_v1(item_key, padded, blob_aad)
-        blob_data = b"\x01" + enc_blob["nonce"] + enc_blob["ciphertext"]
-        blob_b64 = base64.b64encode(blob_data).decode()
-
-        wrap_aad = f"wrap:{self.user_id}".encode()
-        wrapped = _crypto.encrypt_v1(self._enc_key, item_key, wrap_aad)
+        blob_b64, wrapped_key, nonce = self._encrypt_and_wrap(item_key, padded)
 
         item = self._client.create_item(
-            wrapped_key=list(wrapped["ciphertext"]),
-            nonce=list(wrapped["nonce"]),
+            wrapped_key=wrapped_key,
+            nonce=nonce,
             encrypted_blob=blob_b64,
             item_type="encrypted",
         )
@@ -381,10 +388,11 @@ class Vault:
         item_key = _crypto.generate_random_key()
         file_key = _crypto.generate_random_key()
 
-        # Encrypt file blob
+        # Encrypt file blob with its own key
         envelope = _build_envelope(filename, file_data)
         padded = _pad_plaintext(envelope)
-        enc_file = _crypto.encrypt_v1(file_key, padded, f"item:{self.user_id}".encode())
+        blob_aad = f"item:{self.user_id}".encode()
+        enc_file = _crypto.encrypt_v1(file_key, padded, blob_aad)
         file_blob = b"\x01" + enc_file["nonce"] + enc_file["ciphertext"]
 
         # Upload file blob
@@ -394,7 +402,7 @@ class Vault:
         # Wrap file key inside the metadata envelope
         file_key_enc = _crypto.encrypt_v1(item_key, file_key, f"filekey:{self.user_id}".encode())
 
-        # Build metadata SecretBlob
+        # Build metadata SecretBlob and wrap the item key
         meta = {
             "name": label,
             "item_type": "document",
@@ -405,18 +413,11 @@ class Vault:
         }
         meta_json = json.dumps(meta).encode()
         padded_meta = _pad_plaintext(meta_json)
-
-        blob_aad = f"item:{self.user_id}".encode()
-        enc_meta = _crypto.encrypt_v1(item_key, padded_meta, blob_aad)
-        blob_data = b"\x01" + enc_meta["nonce"] + enc_meta["ciphertext"]
-        blob_b64 = base64.b64encode(blob_data).decode()
-
-        wrap_aad = f"wrap:{self.user_id}".encode()
-        wrapped = _crypto.encrypt_v1(self._enc_key, item_key, wrap_aad)
+        blob_b64, wrapped_key, nonce = self._encrypt_and_wrap(item_key, padded_meta)
 
         item = self._client.create_item(
-            wrapped_key=list(wrapped["ciphertext"]),
-            nonce=list(wrapped["nonce"]),
+            wrapped_key=wrapped_key,
+            nonce=nonce,
             encrypted_blob=blob_b64,
             item_type="encrypted",
             s3_key=upload["s3_key"],
@@ -615,7 +616,7 @@ class Vault:
     def drop_file_anonymous(
         path_or_data: str | Path | bytes,
         filename: str | None = None,
-        base_url: str = _DEFAULT_URL,
+        base_url: str = DEFAULT_API_URL,
     ) -> tuple[str, str]:
         """Upload an anonymous drop (no login required). Returns ``(drop_id, mnemonic)``.
 
@@ -668,7 +669,7 @@ class Vault:
     @staticmethod
     def download_drop(
         mnemonic: str,
-        base_url: str = _DEFAULT_URL,
+        base_url: str = DEFAULT_API_URL,
     ) -> tuple[str, bytes]:
         """Download and decrypt a drop using a BIP39 mnemonic.
 
@@ -1147,7 +1148,7 @@ class Vault:
         id_or_slug: str,
         path_or_data: str | Path | bytes,
         filename: str | None = None,
-        base_url: str = _DEFAULT_URL,
+        base_url: str = DEFAULT_API_URL,
     ) -> None:
         """Send an encrypted file to a dead drop inbox (no auth needed).
 
@@ -1501,7 +1502,7 @@ class AsyncVault:
         self._public_key = public_key
 
     @classmethod
-    async def login(cls, email: str, password: str, base_url: str = _DEFAULT_URL) -> AsyncVault:
+    async def login(cls, email: str, password: str, base_url: str = DEFAULT_API_URL) -> AsyncVault:
         """Log in with *email* and *password*, returning an unlocked AsyncVault.
 
         Args:
@@ -1542,7 +1543,7 @@ class AsyncVault:
         )
 
     @classmethod
-    async def register(cls, email: str, password: str, base_url: str = _DEFAULT_URL) -> AsyncVault:
+    async def register(cls, email: str, password: str, base_url: str = DEFAULT_API_URL) -> AsyncVault:
         """Create a new account and return an unlocked AsyncVault.
 
         Args:

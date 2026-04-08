@@ -41,6 +41,9 @@ from .types import (
 )
 
 
+DEFAULT_API_URL = "https://api.blindkeep.com"
+
+
 class VaultAPIError(Exception):
     """Raised when the BlindKeep API returns a non-success status."""
 
@@ -53,7 +56,7 @@ class VaultAPIError(Exception):
 class _VaultClientBase:
     """Shared helpers for sync and async clients."""
 
-    def __init__(self, base_url: str = "https://blindkeep.com", token: str | None = None):
+    def __init__(self, base_url: str = DEFAULT_API_URL, token: str | None = None):
         self.base_url = base_url.rstrip("/")
         self.token = token
 
@@ -93,7 +96,7 @@ class _VaultClientBase:
 class VaultClient(_VaultClientBase):
     """Synchronous BlindKeep API client backed by httpx.Client."""
 
-    def __init__(self, base_url: str = "https://blindkeep.com", token: str | None = None):
+    def __init__(self, base_url: str = DEFAULT_API_URL, token: str | None = None):
         super().__init__(base_url, token)
         self._http = httpx.Client(timeout=60.0)
 
@@ -1320,7 +1323,7 @@ class AsyncVaultClient(_VaultClientBase):
     [`VaultClient`][blindkeep.VaultClient] for detailed method documentation.
     """
 
-    def __init__(self, base_url: str = "https://blindkeep.com", token: str | None = None):
+    def __init__(self, base_url: str = DEFAULT_API_URL, token: str | None = None):
         super().__init__(base_url, token)
         self._http = httpx.AsyncClient(timeout=60.0)
 
