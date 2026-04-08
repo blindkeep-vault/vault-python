@@ -30,7 +30,6 @@ import base64
 import json
 import os
 import secrets
-import struct
 from pathlib import Path
 from typing import Any
 
@@ -1330,18 +1329,18 @@ class Vault:
             way to recover the account if the passphrase is lost.
         """
         mnemonic = _generate_mnemonic()
-        recovery_key = _crypto.derive_key(mnemonic, b"blindkeep-recovery")
-        recovery_auth = _crypto.derive_subkey(recovery_key, "auth")
-        recovery_enc = _crypto.derive_subkey(recovery_key, "vault-enc")
+        keys = _crypto.derive_recovery_keys(mnemonic, 3)
+        wrapping_key = keys["wrapping_key"]
+        auth_key = keys["auth_key"]
 
         enc_mk = _crypto.encrypt_v1(
-            recovery_enc, self._master_key, f"recovery:{self.user_id}".encode()
+            wrapping_key, self._master_key, f"recovery:{self.user_id}".encode()
         )
         recovery_wrapped = b"\x01" + enc_mk["nonce"] + enc_mk["ciphertext"]
 
         self._client.set_recovery_key(
             recovery_wrapped_master_key=list(recovery_wrapped),
-            recovery_auth_key=recovery_auth.hex(),
+            recovery_auth_key=auth_key.hex(),
         )
         return mnemonic
 
@@ -1798,25 +1797,10 @@ class AsyncVault:
 
 
 def _unwrap_master_key(password_key: bytes, encrypted_master_key: bytes, user_id: str) -> bytes:
-    """Unwrap the real master key from its encrypted form."""
-    if not encrypted_master_key:
-        return password_key
-
-    kwk = _crypto.derive_subkey(password_key, "vault-enc")
-    aad = f"master:{user_id}".encode()
-
-    if encrypted_master_key[0] == 0x01 and len(encrypted_master_key) > 25:
-        nonce = encrypted_master_key[1:25]
-        ciphertext = encrypted_master_key[25:]
-        try:
-            return _crypto.decrypt_auto(kwk, ciphertext, nonce, aad)
-        except ValueError:
-            pass
-
-    # V0 fallback: nonce(24) || ciphertext
-    nonce = encrypted_master_key[:24]
-    ciphertext = encrypted_master_key[24:]
-    return _crypto.decrypt(kwk, ciphertext, nonce)
+    """Unwrap the real master key from its encrypted form via vault-core."""
+    return _crypto.unwrap_master_key_from_encrypted(
+        bytes(encrypted_master_key), password_key, user_id
+    )
 
 
 def _unwrap_symmetric(wrapping_key: bytes, wrapped: bytes) -> bytes:
@@ -1827,72 +1811,23 @@ def _unwrap_symmetric(wrapping_key: bytes, wrapped: bytes) -> bytes:
 
 
 def _decrypt_private_key(master_key: bytes, encrypted_private_key: bytes) -> bytes:
-    """Decrypt the user's X25519 private key from stored format.
-
-    Handles both nonce||ciphertext (vault-core standard) and
-    ciphertext||nonce (legacy Python example) formats.
-    """
+    """Decrypt the user's X25519 private key via vault-core."""
     if not encrypted_private_key:
         return b""
-
-    # Also prepare a swapped variant (ciphertext||nonce → nonce||ciphertext)
-    if len(encrypted_private_key) > 24:
-        swapped = encrypted_private_key[-24:] + encrypted_private_key[:-24]
-    else:
-        swapped = None
-
-    for subkey_info in ("encryption", "vault-enc"):
-        key = _crypto.derive_subkey(master_key, subkey_info)
-        # Try standard format: nonce(24) || ciphertext
-        try:
-            return _crypto.decrypt_private_key(key, encrypted_private_key)
-        except ValueError:
-            pass
-        # Try swapped format: ciphertext || nonce(24)
-        if swapped is not None:
-            try:
-                return _crypto.decrypt_private_key(key, swapped)
-            except ValueError:
-                pass
-
-    raise VaultError("Failed to decrypt private key")
+    return _crypto.decrypt_private_key_from_master(master_key, bytes(encrypted_private_key))
 
 
 def _decrypt_blob(blob_data: bytes, item_key: bytes, user_id: str) -> bytes:
-    """Decrypt a blob (inline or downloaded) matching vault-core's decrypt_blob_bytes."""
-    if len(blob_data) < 25:
-        raise ValueError("Blob too short")
-
-    blob_aad = f"item:{user_id}".encode() if user_id else b""
-
-    if blob_data[0] == 0x01 and len(blob_data) > 25:
-        nonce = blob_data[1:25]
-        ciphertext = blob_data[25:]
-        try:
-            padded = _crypto.decrypt_auto(item_key, ciphertext, nonce, blob_aad)
-        except ValueError:
-            # Nonce happened to start with 0x01 — treat as V0
-            padded = _crypto.decrypt(item_key, blob_data[24:], blob_data[:24])
-    else:
-        padded = _crypto.decrypt(item_key, blob_data[24:], blob_data[:24])
-
-    return _unpad(padded)
+    """Decrypt a blob (inline or downloaded) via vault-core."""
+    return _crypto.decrypt_blob(item_key, blob_data, user_id)
 
 
 def _try_decrypt_inline(encrypted_blob_b64: str, item_key: bytes, user_id: str) -> dict[str, Any] | None:
-    """Decrypt an inline base64-encoded encrypted blob."""
-    try:
-        blob_data = base64.b64decode(encrypted_blob_b64)
-    except Exception:
+    """Decrypt an inline base64-encoded encrypted blob via vault-core."""
+    result = _crypto.decrypt_inline_envelope(item_key, encrypted_blob_b64, user_id)
+    if result is None:
         return None
-    try:
-        plaintext = _decrypt_blob(blob_data, item_key, user_id)
-    except (ValueError, Exception):
-        return None
-    try:
-        return json.loads(plaintext)
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return None
+    return dict(result)
 
 
 def _looks_base64(data: bytes) -> bool:
@@ -1916,22 +1851,12 @@ _unpad = _crypto.unpad_plaintext
 
 
 def _build_envelope(filename: str, file_data: bytes, mime_type: str = "application/octet-stream") -> bytes:
-    meta = json.dumps({"name": filename, "type": mime_type, "size": len(file_data)}).encode()
-    return struct.pack(">I", len(meta)) + meta + file_data
+    return _crypto.build_envelope(filename, file_data, mime_type)
 
 
 def _parse_envelope(data: bytes) -> tuple[str, bytes]:
-    if len(data) < 4:
-        return "unknown", data
-    header_len = struct.unpack(">I", data[:4])[0]
-    if header_len == 0 or header_len > 10240 or 4 + header_len > len(data):
-        return "unknown", data
-    try:
-        meta = json.loads(data[4 : 4 + header_len])
-        name = meta.get("name", "unknown")
-        return name, data[4 + header_len :]
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return "unknown", data
+    result = _crypto.parse_envelope_native(data, "unknown")
+    return result["name"], bytes(result["data"])
 
 
 # ── Drop helpers (native Rust via PyO3) ─────────────────────────────────

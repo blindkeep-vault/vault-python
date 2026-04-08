@@ -369,6 +369,142 @@ fn unwrap_drop_key<'py>(
     Ok(PyBytes::new_bound(py, &*key))
 }
 
+// ── Will / Recovery ─────────────────────────────────────────────────────
+
+#[pyfunction]
+fn derive_will_wrapping_key<'py>(
+    py: Python<'py>,
+    mnemonic: &str,
+    version: i32,
+) -> Bound<'py, PyBytes> {
+    let key = vault_core::drops::derive_will_wrapping_key(mnemonic, version);
+    PyBytes::new_bound(py, &*key)
+}
+
+#[pyfunction]
+fn derive_will_lookup_key(mnemonic: &str) -> String {
+    vault_core::drops::derive_will_lookup_key(mnemonic)
+}
+
+#[pyfunction]
+fn derive_recovery_keys(py: Python<'_>, mnemonic: &str, version: i32) -> PyResult<Py<PyDict>> {
+    let (wrapping_key, auth_key) = vault_core::drops::derive_recovery_keys(mnemonic, version);
+    let dict = PyDict::new_bound(py);
+    dict.set_item("wrapping_key", PyBytes::new_bound(py, &*wrapping_key))?;
+    dict.set_item("auth_key", PyBytes::new_bound(py, &*auth_key))?;
+    Ok(dict.into())
+}
+
+#[pyfunction]
+fn validate_bip39_mnemonic(mnemonic: &str) -> bool {
+    vault_core::drops::validate_bip39_mnemonic(mnemonic)
+}
+
+// ── Envelope ────────────────────────────────────────────────────────────
+
+#[pyfunction]
+fn build_envelope<'py>(
+    py: Python<'py>,
+    filename: &str,
+    data: &[u8],
+    mime_type: &str,
+) -> Bound<'py, PyBytes> {
+    let envelope = vault_core::envelope::build_envelope(filename, data, mime_type);
+    PyBytes::new_bound(py, &envelope)
+}
+
+#[pyfunction]
+fn parse_envelope_native(py: Python<'_>, data: &[u8], fallback_id: &str) -> PyResult<Py<PyDict>> {
+    let (name, file_data) = vault_core::envelope::parse_envelope(data, fallback_id);
+    let dict = PyDict::new_bound(py);
+    dict.set_item("name", name)?;
+    dict.set_item("data", PyBytes::new_bound(py, file_data))?;
+    Ok(dict.into())
+}
+
+// ── Client operations ───────────────────────────────────────────────────
+
+fn client_err(e: vault_core::client::ClientError) -> PyErr {
+    PyValueError::new_err(e.to_string())
+}
+
+#[pyfunction]
+fn decrypt_blob<'py>(
+    py: Python<'py>,
+    item_key: &[u8],
+    blob_data: &[u8],
+    user_id: &str,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let ik = to_key32(item_key, "item_key")?;
+    let decrypted =
+        vault_core::client::decrypt_blob(&ik, blob_data, user_id).map_err(client_err)?;
+    let unpadded = vault_core::padding::unpad(&decrypted);
+    Ok(PyBytes::new_bound(py, unpadded))
+}
+
+#[pyfunction]
+fn decrypt_inline_envelope(
+    py: Python<'_>,
+    item_key: &[u8],
+    encrypted_blob_b64: &str,
+    user_id: &str,
+) -> PyResult<Option<Py<PyDict>>> {
+    let ik = to_key32(item_key, "item_key")?;
+    match vault_core::envelope::decrypt_inline_envelope(encrypted_blob_b64, &ik, user_id) {
+        Some(blob) => {
+            let dict = PyDict::new_bound(py);
+            dict.set_item("name", blob.display_name())?;
+            dict.set_item("content", blob.secret_value().unwrap_or(""))?;
+            dict.set_item(
+                "item_type",
+                blob.item_type.as_deref().unwrap_or(""),
+            )?;
+            dict.set_item("label", blob.label.as_deref().unwrap_or(""))?;
+            dict.set_item("filename", blob.filename.as_deref().unwrap_or(""))?;
+            dict.set_item("mime_type", blob.mime_type.as_deref().unwrap_or(""))?;
+            dict.set_item(
+                "file_size",
+                blob.file_size.map(|s| s as i64).unwrap_or(-1),
+            )?;
+            Ok(Some(dict.into()))
+        }
+        None => Ok(None),
+    }
+}
+
+// ── Unlock / Key management ─────────────────────────────────────────────
+
+#[pyfunction]
+fn unwrap_master_key_from_encrypted<'py>(
+    py: Python<'py>,
+    encrypted_master_key: &[u8],
+    password_key: &[u8],
+    user_id: &str,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let pk = to_key32(password_key, "password_key")?;
+    let master = vault_core::crypto::MasterKey::from_bytes(pk);
+    let result = vault_core::unlock::unwrap_master_key_from_encrypted(
+        encrypted_master_key,
+        &master,
+        user_id,
+    )
+    .map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, result.as_bytes()))
+}
+
+#[pyfunction]
+fn decrypt_private_key_from_master<'py>(
+    py: Python<'py>,
+    master_key: &[u8],
+    encrypted_private_key: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let mk = to_key32(master_key, "master_key")?;
+    let master = vault_core::crypto::MasterKey::from_bytes(mk);
+    let result = vault_core::client::decrypt_private_key_from_master(&master, encrypted_private_key)
+        .map_err(client_err)?;
+    Ok(PyBytes::new_bound(py, result.as_ref()))
+}
+
 // ── API Key Helpers ─────────────────────────────────────────────────────
 
 #[pyfunction]
@@ -436,6 +572,20 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(derive_drop_wrapping_key, m)?)?;
     m.add_function(wrap_pyfunction!(wrap_drop_key, m)?)?;
     m.add_function(wrap_pyfunction!(unwrap_drop_key, m)?)?;
+    // Will / Recovery
+    m.add_function(wrap_pyfunction!(derive_will_wrapping_key, m)?)?;
+    m.add_function(wrap_pyfunction!(derive_will_lookup_key, m)?)?;
+    m.add_function(wrap_pyfunction!(derive_recovery_keys, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_bip39_mnemonic, m)?)?;
+    // Envelope
+    m.add_function(wrap_pyfunction!(build_envelope, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_envelope_native, m)?)?;
+    // Unlock / Key management
+    m.add_function(wrap_pyfunction!(unwrap_master_key_from_encrypted, m)?)?;
+    m.add_function(wrap_pyfunction!(decrypt_private_key_from_master, m)?)?;
+    // Client
+    m.add_function(wrap_pyfunction!(decrypt_blob, m)?)?;
+    m.add_function(wrap_pyfunction!(decrypt_inline_envelope, m)?)?;
     // API key helpers
     m.add_function(wrap_pyfunction!(parse_api_key, m)?)?;
     m.add_function(wrap_pyfunction!(derive_api_key_keys, m)?)?;
