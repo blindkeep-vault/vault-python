@@ -566,6 +566,180 @@ fn wrap_master_key<'py>(
     Ok(PyBytes::new_bound(py, &wrapped))
 }
 
+// ── Link-secret grants ──────────────────────────────────────────────────
+
+fn parse_err(e: vault_core::parsing::ParseError) -> PyErr {
+    PyValueError::new_err(e.to_string())
+}
+
+/// Prepare a link-secret grant for an item.
+/// Returns dict with: wrapped_key, nonce, link_secret, claim_key,
+/// claim_ciphertext, claim_token_hash, file_wrapped_key (or None).
+#[pyfunction]
+#[pyo3(signature = (item_key, file_key=None))]
+fn prepare_link_grant(py: Python<'_>, item_key: &[u8], file_key: Option<&[u8]>) -> PyResult<Py<PyDict>> {
+    let ik = to_key32(item_key, "item_key")?;
+    let fk = match file_key {
+        Some(b) => Some(to_key32(b, "file_key")?),
+        None => None,
+    };
+    let lg = vault_core::client::prepare_link_grant(&ik, fk.as_ref()).map_err(client_err)?;
+    let dict = PyDict::new_bound(py);
+    dict.set_item("wrapped_key", PyBytes::new_bound(py, &lg.wrapped_key))?;
+    dict.set_item("nonce", PyBytes::new_bound(py, &lg.nonce))?;
+    dict.set_item("link_secret", PyBytes::new_bound(py, &lg.link_secret))?;
+    dict.set_item("claim_key", PyBytes::new_bound(py, &lg.claim_key))?;
+    dict.set_item("claim_ciphertext", PyBytes::new_bound(py, &lg.claim_ciphertext))?;
+    dict.set_item("claim_token_hash", lg.claim_token_hash)?;
+    match lg.file_wrapped_key {
+        Some(ref fwk) => dict.set_item("file_wrapped_key", PyBytes::new_bound(py, fwk))?,
+        None => dict.set_item("file_wrapped_key", py.None())?,
+    }
+    Ok(dict.into())
+}
+
+/// Decrypt an item from a link-secret grant. Returns dict with SecretBlob fields.
+#[pyfunction]
+fn decrypt_link_grant(py: Python<'_>, claim_key: &[u8], claim_ciphertext: &[u8], wrapped_key: &[u8], nonce: &[u8], blob_data: &[u8], grantor_id: &str) -> PyResult<Py<PyDict>> {
+    let ck = to_key32(claim_key, "claim_key")?;
+    let blob = vault_core::client::decrypt_link_grant(
+        &ck, claim_ciphertext, wrapped_key, nonce, blob_data, grantor_id,
+    ).map_err(client_err)?;
+    let dict = PyDict::new_bound(py);
+    dict.set_item("name", blob.display_name())?;
+    dict.set_item("value", blob.secret_value())?;
+    if let Some(ref f) = blob.filename {
+        dict.set_item("filename", f)?;
+    }
+    if let Some(ref m) = blob.mime_type {
+        dict.set_item("mime_type", m)?;
+    }
+    if let Some(s) = blob.file_size {
+        dict.set_item("file_size", s)?;
+    }
+    Ok(dict.into())
+}
+
+/// Unwrap a link-secret grant's item key without decrypting the blob.
+#[pyfunction]
+fn unwrap_link_grant_key<'py>(
+    py: Python<'py>,
+    claim_key: &[u8],
+    claim_ciphertext: &[u8],
+    wrapped_key: &[u8],
+    nonce: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let ck = to_key32(claim_key, "claim_key")?;
+    let key = vault_core::client::unwrap_link_grant_key(
+        &ck, claim_ciphertext, wrapped_key, nonce,
+    ).map_err(client_err)?;
+    Ok(PyBytes::new_bound(py, &key))
+}
+
+// ── Will payload (mnemonic fallback) ────────────────────────────────────
+
+/// Prepare a will payload using a BIP39 mnemonic for an heir without an account.
+/// items: list of dicts with "item_id" (str) and "item_key" (bytes).
+/// Returns dict with: wrapped_items (dict), encrypted_will_key, lookup_key, mnemonic.
+#[pyfunction]
+fn prepare_will_payload_mnemonic(py: Python<'_>, user_id: &str, items: Vec<Py<PyDict>>) -> PyResult<Py<PyDict>> {
+    let will_items: Vec<vault_core::client::WillItemKey> = items
+        .iter()
+        .map(|d| {
+            Python::with_gil(|py| {
+                let dict = d.bind(py);
+                let item_id: String = dict.get_item("item_id")?.ok_or_else(|| PyValueError::new_err("missing item_id"))?.extract()?;
+                let item_key_bytes: Vec<u8> = dict.get_item("item_key")?.ok_or_else(|| PyValueError::new_err("missing item_key"))?.extract()?;
+                let ik = to_key32(&item_key_bytes, "item_key")?;
+                Ok(vault_core::client::WillItemKey { item_id, item_key: ik })
+            })
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+
+    let p = vault_core::client::prepare_will_payload_mnemonic(user_id, &will_items)
+        .map_err(client_err)?;
+
+    let dict = PyDict::new_bound(py);
+    // Convert wrapped_items to a Python dict of {item_id: base64_str}
+    let wrapped = PyDict::new_bound(py);
+    for (k, v) in &p.wrapped_items {
+        wrapped.set_item(k, v.as_str().unwrap_or(""))?;
+    }
+    dict.set_item("wrapped_items", wrapped)?;
+    dict.set_item("encrypted_will_key", PyBytes::new_bound(py, &p.encrypted_will_key))?;
+    dict.set_item("lookup_key", &p.lookup_key)?;
+    dict.set_item("mnemonic", &p.mnemonic)?;
+    Ok(dict.into())
+}
+
+/// Prepare a will payload for an heir with an account (X25519 wrapping).
+/// items: list of dicts with "item_id" (str) and "item_key" (bytes).
+/// Returns dict with: wrapped_items (dict), encrypted_will_key, ephemeral_pubkey.
+#[pyfunction]
+fn prepare_will_payload(py: Python<'_>, user_id: &str, items: Vec<Py<PyDict>>, heir_pubkey: &[u8]) -> PyResult<Py<PyDict>> {
+    let hp = to_key32(heir_pubkey, "heir_pubkey")?;
+    let will_items: Vec<vault_core::client::WillItemKey> = items
+        .iter()
+        .map(|d| {
+            Python::with_gil(|py| {
+                let dict = d.bind(py);
+                let item_id: String = dict.get_item("item_id")?.ok_or_else(|| PyValueError::new_err("missing item_id"))?.extract()?;
+                let item_key_bytes: Vec<u8> = dict.get_item("item_key")?.ok_or_else(|| PyValueError::new_err("missing item_key"))?.extract()?;
+                let ik = to_key32(&item_key_bytes, "item_key")?;
+                Ok(vault_core::client::WillItemKey { item_id, item_key: ik })
+            })
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+
+    let p = vault_core::client::prepare_will_payload(user_id, &will_items, &hp)
+        .map_err(client_err)?;
+
+    let dict = PyDict::new_bound(py);
+    let wrapped = PyDict::new_bound(py);
+    for (k, v) in &p.wrapped_items {
+        wrapped.set_item(k, v.as_str().unwrap_or(""))?;
+    }
+    dict.set_item("wrapped_items", wrapped)?;
+    dict.set_item("encrypted_will_key", PyBytes::new_bound(py, &p.encrypted_will_key))?;
+    dict.set_item("ephemeral_pubkey", PyBytes::new_bound(py, &p.ephemeral_pubkey))?;
+    Ok(dict.into())
+}
+
+// ── Input parsing ───────────────────────────────────────────────────────
+
+/// Parse drop input (URL, mnemonic, UUID+key).
+/// Returns dict with "type" ("direct" or "mnemonic") and relevant fields.
+#[pyfunction]
+#[pyo3(signature = (key, key2=None))]
+fn parse_drop_input(py: Python<'_>, key: &str, key2: Option<&str>) -> PyResult<Py<PyDict>> {
+    let result = vault_core::parsing::parse_drop_input(key, key2).map_err(parse_err)?;
+    let dict = PyDict::new_bound(py);
+    match result {
+        vault_core::parsing::DropInput::Direct { drop_id, key } => {
+            dict.set_item("type", "direct")?;
+            dict.set_item("drop_id", drop_id)?;
+            dict.set_item("key", PyBytes::new_bound(py, &key))?;
+        }
+        vault_core::parsing::DropInput::Mnemonic { mnemonic, drop_id } => {
+            dict.set_item("type", "mnemonic")?;
+            dict.set_item("mnemonic", mnemonic)?;
+            dict.set_item("drop_id", drop_id)?;
+        }
+    }
+    Ok(dict.into())
+}
+
+/// Parse a grant-accept URL. Returns dict with "grant_id" and "claim_key_b64".
+#[pyfunction]
+fn parse_grant_url(py: Python<'_>, url: &str) -> PyResult<Py<PyDict>> {
+    let gl = vault_core::parsing::parse_grant_url(url)
+        .ok_or_else(|| PyValueError::new_err("could not parse grant URL"))?;
+    let dict = PyDict::new_bound(py);
+    dict.set_item("grant_id", gl.grant_id)?;
+    dict.set_item("claim_key_b64", gl.claim_key_b64)?;
+    Ok(dict.into())
+}
+
 #[pymodule]
 fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(derive_key, m)?)?;
@@ -619,5 +793,15 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_api_key, m)?)?;
     m.add_function(wrap_pyfunction!(derive_api_key_keys, m)?)?;
     m.add_function(wrap_pyfunction!(wrap_master_key, m)?)?;
+    // Link-secret grants
+    m.add_function(wrap_pyfunction!(prepare_link_grant, m)?)?;
+    m.add_function(wrap_pyfunction!(decrypt_link_grant, m)?)?;
+    m.add_function(wrap_pyfunction!(unwrap_link_grant_key, m)?)?;
+    // Will payload
+    m.add_function(wrap_pyfunction!(prepare_will_payload, m)?)?;
+    m.add_function(wrap_pyfunction!(prepare_will_payload_mnemonic, m)?)?;
+    // Input parsing
+    m.add_function(wrap_pyfunction!(parse_drop_input, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_grant_url, m)?)?;
     Ok(())
 }

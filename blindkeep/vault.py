@@ -162,8 +162,8 @@ class Vault:
         enc_subkey = _crypto.derive_subkey(master_key, "encryption")
 
         keypair = _crypto.generate_keypair()
-        enc_priv = _crypto.encrypt(enc_subkey, keypair["private_key"])
-        enc_master = _crypto.encrypt(enc_subkey, master_key)
+        enc_priv = _crypto.encrypt_v1(enc_subkey, keypair["private_key"], b"privkey")
+        enc_master = _crypto.encrypt_v1(enc_subkey, master_key, b"master-wrap")
 
         auth = client.register(
             email=email,
@@ -527,6 +527,78 @@ class Vault:
         )
         return grant["id"]
 
+    def grant_link(
+        self,
+        label: str,
+        *,
+        to_email: str | None = None,
+        max_views: int | None = None,
+        expires: str | None = None,
+        read_only: bool = False,
+    ) -> tuple[str, str]:
+        """Share a secret via link (no recipient account required).
+
+        Returns ``(grant_id, share_url)``.
+
+        Args:
+            label: Label of the secret to share.
+            to_email: Optional recipient email for notification.
+            max_views: Optional maximum number of accesses.
+            expires: Optional expiry duration (e.g., ``"24h"``, ``"7d"``).
+            read_only: If ``True``, restrict to view-only access.
+
+        Returns:
+            A ``(grant_id, share_url)`` tuple.
+        """
+        item_id, _ = self._find_item(label)
+        item_key = self._unwrap_item_key_for(item_id)
+
+        # Check for file key
+        item = self._client.get_item(item_id)
+        file_key = None
+        if item.get("file_blob_key"):
+            file_wk = bytes(item["file_wrapped_key"])
+            file_nonce = bytes(item["file_nonce"])
+            wrap_aad = f"wrap:{self.user_id}".encode()
+            file_key = _crypto.decrypt_auto(self._enc_key, file_wk, file_nonce, wrap_aad)
+
+        lg = _crypto.prepare_link_grant(item_key, file_key)
+
+        # Build policy
+        allowed_ops = ["view"] if read_only else ["view", "download"]
+        policy: dict[str, Any] = {
+            "allowed_ops": allowed_ops,
+            "notify_on_access": False,
+        }
+        if max_views is not None:
+            policy["max_views"] = max_views
+        if expires is not None:
+            policy["expires_at"] = _parse_expires(expires)
+
+        body: dict[str, Any] = {
+            "item_id": item_id,
+            "grantee_email": to_email or "link-secret@blindkeep.com",
+            "wrapped_key": list(lg["wrapped_key"]),
+            "ephemeral_pubkey": [],
+            "policy": policy,
+            "claim_token_hash": lg["claim_token_hash"],
+            "claim_ciphertext": list(lg["claim_ciphertext"]),
+        }
+        if lg["file_wrapped_key"] is not None:
+            body["file_wrapped_key"] = list(lg["file_wrapped_key"])
+
+        grant = self._client.create_grant(**body)
+        grant_id = grant["id"]
+
+        # Build share URL
+        claim_key_b64 = base64.urlsafe_b64encode(lg["claim_key"]).rstrip(b"=").decode()
+        base_url = self._client.base_url.replace("://api.", "://app.").replace(
+            "://localhost:3000", "://localhost:8080"
+        )
+        share_url = f"{base_url}/#/grant-accept/{grant_id}/{claim_key_b64}"
+
+        return grant_id, share_url
+
     def revoke_grant(self, grant_id: str) -> None:
         """Revoke a grant.
 
@@ -588,6 +660,59 @@ class Vault:
         value = blob.get("content") or blob.get("value") or ""
         return name, value
 
+    def access_grant_link(self, url: str, key: str | None = None) -> tuple[str, str]:
+        """Access a link-secret grant. Returns ``(label, value)``.
+
+        Args:
+            url: Share URL or grant ID.
+            key: Base64url-encoded claim key (required if *url* is a bare
+                grant ID).
+
+        Returns:
+            A ``(label, value)`` tuple.
+
+        Raises:
+            VaultError: If the URL cannot be parsed or decryption fails.
+        """
+        parsed = _crypto.parse_grant_url(url) if "/grant-accept/" in url else None
+        if parsed:
+            grant_id = parsed["grant_id"]
+            claim_key_b64 = parsed["claim_key_b64"]
+        elif key:
+            grant_id = url
+            claim_key_b64 = key
+        else:
+            raise VaultError("Provide a grant URL or grant ID with key")
+
+        # Decode claim key
+        padding = 4 - len(claim_key_b64) % 4
+        if padding < 4:
+            claim_key_b64 += "=" * padding
+        claim_key = base64.urlsafe_b64decode(claim_key_b64)
+        if len(claim_key) != 32:
+            raise VaultError("Claim key must be 32 bytes")
+
+        # Hash for server lookup
+        token_hash = _crypto.sha256(claim_key).hex()
+
+        # Preview grant (unauthenticated)
+        resp = self._client.preview_grant(grant_id, token_hash)
+
+        # Decrypt using consolidated link-grant flow
+        claim_ct = bytes(resp["claim_ciphertext"])
+        wrapped_key = bytes(resp["wrapped_key"])
+        nonce = bytes(resp["nonce"])
+        encrypted_blob = resp.get("encrypted_blob", "")
+        blob_data = base64.b64decode(encrypted_blob) if encrypted_blob else b""
+        grantor_id = resp.get("grantor_id", "")
+
+        result = _crypto.decrypt_link_grant(
+            claim_key, claim_ct, wrapped_key, nonce, blob_data, grantor_id,
+        )
+        name = result.get("name", "Untitled")
+        value = result.get("value") or ""
+        return name, value
+
     # ── Drops (anonymous file sharing) ───────────────────────────────────
 
     def drop_file(
@@ -645,7 +770,7 @@ class Vault:
         envelope = _build_envelope(filename, file_data)
         padded = _pad_plaintext(envelope)
         drop_key = _crypto.generate_random_key()
-        encrypted = _crypto.encrypt(drop_key, padded)
+        encrypted = _crypto.encrypt_v1(drop_key, padded, b"drop-blob")
         blob = encrypted["nonce"] + encrypted["ciphertext"]
 
         mnemonic = _generate_mnemonic()
@@ -836,7 +961,7 @@ class Vault:
 
         if scoped:
             keypair = _crypto.generate_keypair()
-            enc_privkey = _crypto.encrypt(keys["wrapping_key"], keypair["private_key"])
+            enc_privkey = _crypto.encrypt_v1(keys["wrapping_key"], keypair["private_key"], b"apikey-wrap")
             resp = self._client.create_api_key(
                 name=name,
                 auth_key=auth_key.hex(),
@@ -1177,7 +1302,7 @@ class Vault:
         file_key = _crypto.generate_random_key()
         envelope = _build_envelope(filename, file_data)
         padded = _pad_plaintext(envelope)
-        encrypted = _crypto.encrypt(file_key, padded)
+        encrypted = _crypto.encrypt_v1(file_key, padded, b"file-blob")
         blob = encrypted["nonce"] + encrypted["ciphertext"]
 
         wrapped = _crypto.wrap_key_for_recipient(file_key, recipient_pubkey)
@@ -1219,35 +1344,45 @@ class Vault:
         if self._public_key is None:
             raise VaultError("Public key not available")
 
-        pk_resp = self._client.get_public_key(heir_email)
-        heir_pubkey = bytes(pk_resp["public_key"])
-
-        will_key = _crypto.generate_random_key()
-        wrapped_will = _crypto.wrap_key_for_recipient_v1(will_key, heir_pubkey)
-        encrypted_will_key = list(wrapped_will["nonce"] + wrapped_will["wrapped_key"])
-
-        wrapped_items = []
+        # Collect item keys
+        will_item_keys = []
         for label in labels:
             item_id, _ = self._find_item(label)
             item_key = self._unwrap_item_key_for(item_id)
-            enc = _crypto.encrypt(will_key, item_key)
-            wrapped_items.append({
-                "item_id": item_id,
-                "wrapped_key": list(enc["ciphertext"]),
-                "nonce": list(enc["nonce"]),
-            })
+            will_item_keys.append({"item_id": item_id, "item_key": item_key})
 
-        mnemonic = _generate_mnemonic()
-        lookup_key = _derive_drop_lookup_key(mnemonic)
+        # Check if heir has an account
+        try:
+            pk_resp = self._client.get_public_key(heir_email)
+            heir_pubkey = bytes(pk_resp["public_key"])
+        except (VaultAPIError, KeyError):
+            heir_pubkey = None
 
-        resp = self._client.create_will(
-            heir_email=heir_email,
-            encrypted_will_key=encrypted_will_key,
-            ephemeral_pubkey=list(wrapped_will["ephemeral_pubkey"]),
-            wrapped_items=wrapped_items,
-            grace_days=grace_days,
-            lookup_key=lookup_key,
-        )
+        if heir_pubkey and len(heir_pubkey) == 32:
+            # Heir has account — use X25519 wrapping
+            payload = _crypto.prepare_will_payload(
+                self.user_id, will_item_keys, heir_pubkey,
+            )
+            resp = self._client.create_will(
+                heir_email=heir_email,
+                encrypted_will_key=list(payload["encrypted_will_key"]),
+                ephemeral_pubkey=list(payload["ephemeral_pubkey"]),
+                wrapped_items=payload["wrapped_items"],
+                grace_days=grace_days,
+            )
+        else:
+            # Heir not on platform — use mnemonic fallback
+            payload = _crypto.prepare_will_payload_mnemonic(
+                self.user_id, will_item_keys,
+            )
+            resp = self._client.create_will(
+                heir_email=heir_email,
+                encrypted_will_key=list(payload["encrypted_will_key"]),
+                ephemeral_pubkey=[],
+                wrapped_items=payload["wrapped_items"],
+                grace_days=grace_days,
+                lookup_key=payload["lookup_key"],
+            )
         return resp["id"]
 
     def get_will(self) -> dict[str, Any]:
@@ -1308,7 +1443,7 @@ class Vault:
         encrypted_master_key = b"\x01" + enc_mk["nonce"] + enc_mk["ciphertext"]
 
         if self._private_key:
-            enc_pk = _crypto.encrypt(new_enc, self._private_key)
+            enc_pk = _crypto.encrypt_v1(new_enc, self._private_key, b"privkey")
             encrypted_private_key = enc_pk["nonce"] + enc_pk["ciphertext"]
         else:
             encrypted_private_key = bytes(profile["encrypted_private_key"])
@@ -1573,8 +1708,8 @@ class AsyncVault:
         enc_subkey = _crypto.derive_subkey(master_key, "encryption")
 
         keypair = _crypto.generate_keypair()
-        enc_priv = _crypto.encrypt(enc_subkey, keypair["private_key"])
-        enc_master = _crypto.encrypt(enc_subkey, master_key)
+        enc_priv = _crypto.encrypt_v1(enc_subkey, keypair["private_key"], b"privkey")
+        enc_master = _crypto.encrypt_v1(enc_subkey, master_key, b"master-wrap")
 
         auth = await client.register(
             email=email, auth_key=auth_key.hex(),
