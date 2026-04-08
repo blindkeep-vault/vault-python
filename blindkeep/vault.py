@@ -1328,6 +1328,13 @@ class Vault:
         Returns:
             A 12-word BIP39 mnemonic. Store this securely -- it is the only
             way to recover the account if the passphrase is lost.
+
+        Note:
+            Recovery keys created with vault-python < 0.2 used a different
+            derivation scheme (Argon2id) and are not compatible with the
+            canonical PBKDF2+HKDF derivation used by all clients. Calling
+            this method replaces the server-side recovery key, so existing
+            mnemonics from the old scheme will stop working.
         """
         mnemonic = _generate_mnemonic()
         keys = _crypto.derive_recovery_keys(mnemonic, 3)
