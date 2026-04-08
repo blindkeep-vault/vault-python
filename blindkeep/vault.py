@@ -159,11 +159,13 @@ class Vault:
         salt = secrets.token_bytes(16)
         master_key = _crypto.derive_key(password, salt)
         auth_key = _crypto.derive_subkey(master_key, "auth")
-        enc_subkey = _crypto.derive_subkey(master_key, "encryption")
+        enc_subkey = _crypto.derive_subkey(master_key, "vault-enc")
 
         keypair = _crypto.generate_keypair()
         enc_priv = _crypto.encrypt_v1(enc_subkey, keypair["private_key"], b"privkey")
-        enc_master = _crypto.encrypt_v1(enc_subkey, master_key, b"master-wrap")
+        # Master key: use V0 (no AAD) since user_id is not yet known at registration.
+        # The login path's unwrap_master_key_from_encrypted handles V0 via fallback.
+        enc_master = _crypto.encrypt(enc_subkey, master_key)
 
         auth = client.register(
             email=email,
@@ -172,7 +174,7 @@ class Vault:
             # nonce || ciphertext format (matches vault-core convention)
             encrypted_private_key=list(enc_priv["nonce"] + enc_priv["ciphertext"]),
             client_salt=list(salt),
-            encrypted_master_key=list(enc_master["ciphertext"] + enc_master["nonce"]),
+            encrypted_master_key=list(enc_master["nonce"] + enc_master["ciphertext"]),
         )
 
         enc_key = _crypto.derive_subkey(master_key, "vault-enc")
@@ -1705,18 +1707,19 @@ class AsyncVault:
         salt = secrets.token_bytes(16)
         master_key = _crypto.derive_key(password, salt)
         auth_key = _crypto.derive_subkey(master_key, "auth")
-        enc_subkey = _crypto.derive_subkey(master_key, "encryption")
+        enc_subkey = _crypto.derive_subkey(master_key, "vault-enc")
 
         keypair = _crypto.generate_keypair()
         enc_priv = _crypto.encrypt_v1(enc_subkey, keypair["private_key"], b"privkey")
-        enc_master = _crypto.encrypt_v1(enc_subkey, master_key, b"master-wrap")
+        # Master key: use V0 (no AAD) since user_id is not yet known at registration.
+        enc_master = _crypto.encrypt(enc_subkey, master_key)
 
         auth = await client.register(
             email=email, auth_key=auth_key.hex(),
             public_key=list(keypair["public_key"]),
             encrypted_private_key=list(enc_priv["nonce"] + enc_priv["ciphertext"]),
             client_salt=list(salt),
-            encrypted_master_key=list(enc_master["ciphertext"] + enc_master["nonce"]),
+            encrypted_master_key=list(enc_master["nonce"] + enc_master["ciphertext"]),
         )
         enc_key = _crypto.derive_subkey(master_key, "vault-enc")
 

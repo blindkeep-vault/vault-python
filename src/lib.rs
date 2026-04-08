@@ -587,8 +587,8 @@ fn prepare_link_grant(py: Python<'_>, item_key: &[u8], file_key: Option<&[u8]>) 
     let dict = PyDict::new_bound(py);
     dict.set_item("wrapped_key", PyBytes::new_bound(py, &lg.wrapped_key))?;
     dict.set_item("nonce", PyBytes::new_bound(py, &lg.nonce))?;
-    dict.set_item("link_secret", PyBytes::new_bound(py, &lg.link_secret))?;
-    dict.set_item("claim_key", PyBytes::new_bound(py, &lg.claim_key))?;
+    dict.set_item("link_secret", PyBytes::new_bound(py, &*lg.link_secret))?;
+    dict.set_item("claim_key", PyBytes::new_bound(py, &*lg.claim_key))?;
     dict.set_item("claim_ciphertext", PyBytes::new_bound(py, &lg.claim_ciphertext))?;
     dict.set_item("claim_token_hash", lg.claim_token_hash)?;
     match lg.file_wrapped_key {
