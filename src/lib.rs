@@ -505,6 +505,32 @@ fn decrypt_private_key_from_master<'py>(
     Ok(PyBytes::new_bound(py, result.as_ref()))
 }
 
+// ── Claim Token Encryption (AES-256-GCM) ──────────────────────────────
+
+#[pyfunction]
+fn encrypt_claim_secret<'py>(
+    py: Python<'py>,
+    claim_key: &[u8],
+    link_secret: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let ck = to_key32(claim_key, "claim_key")?;
+    let ls = to_key32(link_secret, "link_secret")?;
+    let result = vault_core::crypto::encrypt_claim_secret(&ck, &ls).map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &result))
+}
+
+#[pyfunction]
+fn decrypt_claim_secret<'py>(
+    py: Python<'py>,
+    claim_key: &[u8],
+    claim_ciphertext: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let ck = to_key32(claim_key, "claim_key")?;
+    let result =
+        vault_core::crypto::decrypt_claim_secret(&ck, claim_ciphertext).map_err(crypto_err)?;
+    Ok(PyBytes::new_bound(py, &result))
+}
+
 // ── API Key Helpers ─────────────────────────────────────────────────────
 
 #[pyfunction]
@@ -586,6 +612,9 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Client
     m.add_function(wrap_pyfunction!(decrypt_blob, m)?)?;
     m.add_function(wrap_pyfunction!(decrypt_inline_envelope, m)?)?;
+    // Claim token encryption
+    m.add_function(wrap_pyfunction!(encrypt_claim_secret, m)?)?;
+    m.add_function(wrap_pyfunction!(decrypt_claim_secret, m)?)?;
     // API key helpers
     m.add_function(wrap_pyfunction!(parse_api_key, m)?)?;
     m.add_function(wrap_pyfunction!(derive_api_key_keys, m)?)?;
