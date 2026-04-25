@@ -392,7 +392,7 @@ class TestEventLogClient:
         timestamp_ms = 1745539200000
 
         # In a 1-leaf tree, the leaf hash IS the root.
-        leaf = bk.event_log_leaf_hash(entry_id, payload_hash, timestamp_ms)
+        leaf = bk.leaf_hash(entry_id, payload_hash, None, timestamp_ms)
 
         # Server returns this in the append response — we just check our
         # client-side recomputation matches what the server would compute.
@@ -401,3 +401,56 @@ class TestEventLogClient:
         # Tampered root must fail.
         tampered_root = bytes(32)
         assert bk.verify_inclusion(leaf, 0, 1, [], tampered_root) is False
+
+
+# ── Async event-log client tests ─────────────────────────────────────────────
+
+
+class TestAsyncEventLogClient:
+    @pytest.mark.asyncio
+    async def test_append_event_log_entry(self):
+        append_resp = {
+            "id": "11111111-1111-1111-1111-111111111111",
+            "seq": 1,
+            "payload_hash": "ab" * 32,
+            "tree_index": 0,
+            "tree_size": 1,
+            "tree_root": "cd" * 32,
+            "server_signature": "Zg==",
+            "signing_key": "Zg==",
+            "timestamp": "2026-04-25T00:00:00Z",
+            "timestamp_millis": 1745539200000,
+            "inclusion_proof": [],
+        }
+        async with respx.mock:
+            route = respx.post(f"{BASE}/event-logs/log-1/entries").mock(
+                return_value=httpx.Response(201, json=append_resp)
+            )
+            async with AsyncVaultClient(base_url=BASE, token="t") as c:
+                r = await c.append_event_log_entry("log-1", {"k": "v"})
+                assert r["seq"] == 1
+                sent = json.loads(route.calls[0].request.content)
+                assert sent == {"event": {"k": "v"}}
+
+    @pytest.mark.asyncio
+    async def test_get_event_log_entry_proof(self):
+        cert = {
+            "version": 1, "kind": "event_log_entry",
+            "log": {"id": "log-1", "name": "audit-log", "signing_pubkey": None},
+            "entry": {
+                "id": "11111111-1111-1111-1111-111111111111", "seq": 1,
+                "payload_hash": "ab" * 32, "client_signature": None,
+                "timestamp": "2026-04-25T00:00:00Z", "timestamp_millis": 1745539200000,
+            },
+            "tree": {"index": 0, "size": 1, "root": "cd" * 32},
+            "inclusion_proof": [], "server_signature": "Zg==", "signing_key": "Zg==",
+            "anchors": [],
+        }
+        async with respx.mock:
+            respx.get(f"{BASE}/event-logs/log-1/entries/1/proof").mock(
+                return_value=httpx.Response(200, json=cert)
+            )
+            async with AsyncVaultClient(base_url=BASE, token="t") as c:
+                r = await c.get_event_log_entry_proof("log-1", 1)
+                assert r["kind"] == "event_log_entry"
+                assert r["entry"]["payload_hash"] == "ab" * 32

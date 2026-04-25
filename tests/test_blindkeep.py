@@ -218,33 +218,33 @@ def test_canonical_json_bytes_invalid_json():
         blindkeep.canonical_json_bytes("not json")
 
 
-def test_event_log_leaf_hash_deterministic():
+def test_leaf_hash_deterministic():
     entry_id = "550e8400-e29b-41d4-a716-446655440000"
     payload_hash = bytes([0xAB] * 32)
-    h1 = blindkeep.event_log_leaf_hash(entry_id, payload_hash, 1_700_000_000_000)
-    h2 = blindkeep.event_log_leaf_hash(entry_id, payload_hash, 1_700_000_000_000)
+    h1 = blindkeep.leaf_hash(entry_id, payload_hash, None, 1_700_000_000_000)
+    h2 = blindkeep.leaf_hash(entry_id, payload_hash, None, 1_700_000_000_000)
     assert h1 == h2
     assert len(h1) == 32
 
 
-def test_event_log_leaf_hash_none_blob_equals_zero_blob():
+def test_leaf_hash_none_blob_equals_zero_blob():
     entry_id = "550e8400-e29b-41d4-a716-446655440000"
     payload_hash = bytes([0xAB] * 32)
     ts = 1_700_000_000_000
-    no_blob = blindkeep.event_log_leaf_hash(entry_id, payload_hash, ts)
-    zero_blob = blindkeep.event_log_leaf_hash(entry_id, payload_hash, ts, bytes(32))
+    no_blob = blindkeep.leaf_hash(entry_id, payload_hash, None, ts)
+    zero_blob = blindkeep.leaf_hash(entry_id, payload_hash, bytes(32), ts)
     assert no_blob == zero_blob
 
 
-def test_event_log_leaf_hash_invalid_uuid():
+def test_leaf_hash_invalid_uuid():
     with pytest.raises(ValueError, match="UUID"):
-        blindkeep.event_log_leaf_hash("not-a-uuid", bytes(32), 0)
+        blindkeep.leaf_hash("not-a-uuid", bytes(32), None, 0)
 
 
-def test_event_log_leaf_hash_wrong_payload_hash_len():
+def test_leaf_hash_wrong_payload_hash_len():
     entry_id = "550e8400-e29b-41d4-a716-446655440000"
     with pytest.raises(ValueError, match="32 bytes"):
-        blindkeep.event_log_leaf_hash(entry_id, b"short", 0)
+        blindkeep.leaf_hash(entry_id, b"short", None, 0)
 
 
 def test_verify_inclusion_two_leaf_tree():
@@ -322,3 +322,18 @@ def test_payload_hash_matches_canonical_form():
     py_hash = hashlib.sha256(canonical).digest()
     rust_hash = blindkeep.sha256(canonical)
     assert py_hash == rust_hash, "Python's hashlib and Rust's sha256 must agree"
+
+
+def test_leaf_hash_canonical_vector():
+    """Pinned leaf_hash output for a known (entry_id, payload_hash, None, ts)
+    tuple. The exact same vector is asserted in
+    `vault-core/src/merkle.rs::tests::leaf_hash_canonical_vector`. If either
+    side drifts, bindings consumers will compute leaves the server can't
+    verify — drift fails CI on both sides."""
+    entry_id = "550e8400-e29b-41d4-a716-446655440000"
+    payload_hash = bytes([0xAB] * 32)
+    ts = 1_700_000_000_000
+    expected = bytes.fromhex(
+        "d43b11d71e24e03ec1a3b51716af7852a92888c7eb591ab92833bd07b3524620"
+    )
+    assert blindkeep.leaf_hash(entry_id, payload_hash, None, ts) == expected

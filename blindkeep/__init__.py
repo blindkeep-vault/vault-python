@@ -17,10 +17,10 @@ from blindkeep.blindkeep import (  # type: ignore[import]
     derive_subkey_salted,
     encrypt,
     encrypt_v1,
-    event_log_leaf_hash,
     generate_bip39_mnemonic,
     generate_keypair,
     generate_random_key,
+    leaf_hash,
     normalize_mnemonic,
     pad_plaintext,
     parse_api_key,
@@ -75,7 +75,7 @@ __all__ = [
     "verify_notarization",
     # Event log / Merkle
     "canonical_json_bytes",
-    "event_log_leaf_hash",
+    "leaf_hash",
     "verify_inclusion",
     # Padding
     "pad_plaintext",

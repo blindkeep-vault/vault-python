@@ -321,18 +321,22 @@ fn canonical_json_bytes<'py>(py: Python<'py>, json_str: &str) -> PyResult<Bound<
     Ok(PyBytes::new_bound(py, &bytes))
 }
 
-/// Compute the Merkle leaf hash for an event-log entry:
+/// Compute a Merkle leaf hash:
 /// `SHA-256(entry_id || payload_hash || blob_hash || timestamp_millis_be)`.
-/// `blob_hash=None` is hashed identically to 32 zero bytes — pass it as
-/// `None` for event-log entries (which have no separate blob).
-#[pyfunction]
-#[pyo3(signature = (entry_id, payload_hash, timestamp_millis, blob_hash=None))]
-fn event_log_leaf_hash<'py>(
+/// `blob_hash=None` is hashed identically to 32 zero bytes — pass `None`
+/// for event-log entries (which have no separate blob).
+///
+/// Argument order matches `vault_core::merkle::leaf_hash` and the WASM
+/// binding so the same call signature works across all three language
+/// surfaces.
+#[pyfunction(name = "leaf_hash")]
+#[pyo3(signature = (entry_id, payload_hash, blob_hash, timestamp_millis))]
+fn merkle_leaf_hash<'py>(
     py: Python<'py>,
     entry_id: &str,
     payload_hash: &[u8],
-    timestamp_millis: i64,
     blob_hash: Option<&[u8]>,
+    timestamp_millis: i64,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let id = uuid::Uuid::parse_str(entry_id)
         .map_err(|e| PyValueError::new_err(format!("entry_id is not a UUID: {e}")))?;
@@ -836,7 +840,7 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(verify_notarization, m)?)?;
     // Event log / Merkle
     m.add_function(wrap_pyfunction!(canonical_json_bytes, m)?)?;
-    m.add_function(wrap_pyfunction!(event_log_leaf_hash, m)?)?;
+    m.add_function(wrap_pyfunction!(merkle_leaf_hash, m)?)?;
     m.add_function(wrap_pyfunction!(verify_inclusion, m)?)?;
     // Padding
     m.add_function(wrap_pyfunction!(pad_plaintext, m)?)?;
