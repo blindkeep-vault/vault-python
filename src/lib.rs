@@ -305,6 +305,78 @@ fn verify_notarization(
     ))
 }
 
+// ── Event log / Merkle ──────────────────────────────────────────────────
+
+/// Canonicalize a JSON value to deterministic bytes per the BlindKeep
+/// canonical-JSON rules (see `doc/SPEC.md`). The input is parsed from a JSON
+/// string so callers can pass either `json.dumps(...)` output or a literal.
+/// Returns the canonical UTF-8 bytes — feed these into `sha256` to compute
+/// the `payload_hash` that signed event logs sign over.
+#[pyfunction]
+fn canonical_json_bytes<'py>(py: Python<'py>, json_str: &str) -> PyResult<Bound<'py, PyBytes>> {
+    let value: serde_json::Value = serde_json::from_str(json_str)
+        .map_err(|e| PyValueError::new_err(format!("invalid JSON: {e}")))?;
+    let bytes = vault_core::merkle::canonical_json_bytes(&value)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(PyBytes::new_bound(py, &bytes))
+}
+
+/// Compute the Merkle leaf hash for an event-log entry:
+/// `SHA-256(entry_id || payload_hash || blob_hash || timestamp_millis_be)`.
+/// `blob_hash=None` is hashed identically to 32 zero bytes — pass it as
+/// `None` for event-log entries (which have no separate blob).
+#[pyfunction]
+#[pyo3(signature = (entry_id, payload_hash, timestamp_millis, blob_hash=None))]
+fn event_log_leaf_hash<'py>(
+    py: Python<'py>,
+    entry_id: &str,
+    payload_hash: &[u8],
+    timestamp_millis: i64,
+    blob_hash: Option<&[u8]>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let id = uuid::Uuid::parse_str(entry_id)
+        .map_err(|e| PyValueError::new_err(format!("entry_id is not a UUID: {e}")))?;
+    if payload_hash.len() != 32 {
+        return Err(PyValueError::new_err("payload_hash must be 32 bytes"));
+    }
+    if let Some(b) = blob_hash {
+        if b.len() != 32 {
+            return Err(PyValueError::new_err("blob_hash must be 32 bytes"));
+        }
+    }
+    let leaf = vault_core::merkle::leaf_hash(id, payload_hash, blob_hash, timestamp_millis);
+    Ok(PyBytes::new_bound(py, &leaf))
+}
+
+/// Verify an inclusion proof against a tree root. Pure function — no
+/// network I/O. Returns True iff the leaf at `tree_index` in a tree of
+/// `tree_size` leaves combines via `proof` (sibling hashes from leaf level
+/// upward, each 32 bytes) into `expected_root`.
+#[pyfunction]
+fn verify_inclusion(
+    leaf: &[u8],
+    tree_index: i64,
+    tree_size: i64,
+    proof: Vec<Vec<u8>>,
+    expected_root: &[u8],
+) -> PyResult<bool> {
+    if leaf.len() != 32 {
+        return Err(PyValueError::new_err("leaf must be 32 bytes"));
+    }
+    if expected_root.len() != 32 {
+        return Err(PyValueError::new_err("expected_root must be 32 bytes"));
+    }
+    let leaf_arr: [u8; 32] = leaf.try_into().unwrap();
+    let root_arr: [u8; 32] = expected_root.try_into().unwrap();
+    Ok(vault_core::merkle::verify_inclusion(
+        &leaf_arr,
+        tree_index,
+        tree_size,
+        &proof,
+        &root_arr,
+    ))
+}
+
 // ── Padding ─────────────────────────────────────────────────────────────
 
 #[pyfunction]
@@ -762,6 +834,10 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(check_policy, m)?)?;
     m.add_function(wrap_pyfunction!(sha256, m)?)?;
     m.add_function(wrap_pyfunction!(verify_notarization, m)?)?;
+    // Event log / Merkle
+    m.add_function(wrap_pyfunction!(canonical_json_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(event_log_leaf_hash, m)?)?;
+    m.add_function(wrap_pyfunction!(verify_inclusion, m)?)?;
     // Padding
     m.add_function(wrap_pyfunction!(pad_plaintext, m)?)?;
     m.add_function(wrap_pyfunction!(unpad_plaintext, m)?)?;

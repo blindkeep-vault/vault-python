@@ -181,3 +181,144 @@ def test_verify_notarization_wrong_length():
             tree_root=bytes(32),
             signature=bytes(64),
         )
+
+
+# ── Event log / Merkle primitives ─────────────────────────────────────────────
+
+
+def test_canonical_json_bytes_sorts_object_keys():
+    a = blindkeep.canonical_json_bytes('{"b": 1, "a": 2}')
+    b = blindkeep.canonical_json_bytes('{"a": 2, "b": 1}')
+    assert a == b
+    assert a == b'{"a":2,"b":1}'
+
+
+def test_canonical_json_bytes_preserves_array_order():
+    # Arrays are intrinsically ordered; canonicalization MUST NOT sort them
+    # or equal payloads with reordered arrays would be considered equal.
+    a = blindkeep.canonical_json_bytes("[1, 2, 3]")
+    b = blindkeep.canonical_json_bytes("[3, 2, 1]")
+    assert a != b
+
+
+def test_canonical_json_bytes_recurses():
+    canonical = blindkeep.canonical_json_bytes(
+        '{"z": [{"y": 1, "x": 2}, {"b": 3, "a": 4}], "a": "hello"}'
+    )
+    assert canonical == b'{"a":"hello","z":[{"x":2,"y":1},{"a":4,"b":3}]}'
+
+
+def test_canonical_json_bytes_rejects_floats():
+    with pytest.raises(ValueError, match="integer-only"):
+        blindkeep.canonical_json_bytes("1.5")
+
+
+def test_canonical_json_bytes_invalid_json():
+    with pytest.raises(ValueError, match="invalid JSON"):
+        blindkeep.canonical_json_bytes("not json")
+
+
+def test_event_log_leaf_hash_deterministic():
+    entry_id = "550e8400-e29b-41d4-a716-446655440000"
+    payload_hash = bytes([0xAB] * 32)
+    h1 = blindkeep.event_log_leaf_hash(entry_id, payload_hash, 1_700_000_000_000)
+    h2 = blindkeep.event_log_leaf_hash(entry_id, payload_hash, 1_700_000_000_000)
+    assert h1 == h2
+    assert len(h1) == 32
+
+
+def test_event_log_leaf_hash_none_blob_equals_zero_blob():
+    entry_id = "550e8400-e29b-41d4-a716-446655440000"
+    payload_hash = bytes([0xAB] * 32)
+    ts = 1_700_000_000_000
+    no_blob = blindkeep.event_log_leaf_hash(entry_id, payload_hash, ts)
+    zero_blob = blindkeep.event_log_leaf_hash(entry_id, payload_hash, ts, bytes(32))
+    assert no_blob == zero_blob
+
+
+def test_event_log_leaf_hash_invalid_uuid():
+    with pytest.raises(ValueError, match="UUID"):
+        blindkeep.event_log_leaf_hash("not-a-uuid", bytes(32), 0)
+
+
+def test_event_log_leaf_hash_wrong_payload_hash_len():
+    entry_id = "550e8400-e29b-41d4-a716-446655440000"
+    with pytest.raises(ValueError, match="32 bytes"):
+        blindkeep.event_log_leaf_hash(entry_id, b"short", 0)
+
+
+def test_verify_inclusion_two_leaf_tree():
+    import hashlib
+
+    def node_hash(left: bytes, right: bytes) -> bytes:
+        return hashlib.sha256(b"\x01" + left + right).digest()
+
+    l0 = bytes([1] * 32)
+    l1 = bytes([2] * 32)
+    root = node_hash(l0, l1)
+    assert blindkeep.verify_inclusion(l0, 0, 2, [l1], root) is True
+    assert blindkeep.verify_inclusion(l1, 1, 2, [l0], root) is True
+
+
+def test_verify_inclusion_rejects_truncated_proof():
+    l0 = bytes([1] * 32)
+    fake_root = bytes(32)
+    assert blindkeep.verify_inclusion(l0, 0, 2, [], fake_root) is False
+
+
+def test_verify_inclusion_rejects_wrong_root():
+    l0 = bytes([1] * 32)
+    l1 = bytes([2] * 32)
+    wrong_root = bytes(32)
+    assert blindkeep.verify_inclusion(l0, 0, 2, [l1], wrong_root) is False
+
+
+def test_verify_inclusion_wrong_leaf_length():
+    with pytest.raises(ValueError, match="leaf must be 32 bytes"):
+        blindkeep.verify_inclusion(b"short", 0, 1, [], bytes(32))
+
+
+# ── Cross-language consistency: canonical-form vectors ──────────────────────
+#
+# These (input, expected_canonical_bytes) pairs MUST match the assertions in
+# `vault-core/src/merkle.rs::tests` (canonical_sorts_object_keys,
+# canonical_recurses_into_arrays_and_objects, canonical_scalars). The whole
+# point of the Python binding is byte-for-byte agreement with the server's
+# canonicalizer; if these diverge, signed-log signatures will silently fail.
+
+
+CANONICAL_VECTORS = [
+    # Object-key sort
+    ('{"b": 1, "a": 2}', b'{"a":2,"b":1}'),
+    # Recursive sort + array preservation
+    (
+        '{"z": [{"y": 1, "x": 2}, {"b": 3, "a": 4}], "a": "hello"}',
+        b'{"a":"hello","z":[{"x":2,"y":1},{"a":4,"b":3}]}',
+    ),
+    # Scalars
+    ("null", b"null"),
+    ("true", b"true"),
+    ("42", b"42"),
+    ("-7", b"-7"),
+    ('"hi"', b'"hi"'),
+    # i64::MAX and u64::MAX boundary integers
+    ("9223372036854775807", b"9223372036854775807"),
+    ("18446744073709551615", b"18446744073709551615"),
+]
+
+
+@pytest.mark.parametrize("input_json,expected", CANONICAL_VECTORS)
+def test_canonical_vectors_match_vault_core(input_json, expected):
+    assert blindkeep.canonical_json_bytes(input_json) == expected
+
+
+def test_payload_hash_matches_canonical_form():
+    """SHA-256 of canonical_json_bytes is what the server stores as
+    payload_hash. Locks in the Python ↔ Rust agreement issue #95 calls out."""
+    import hashlib
+
+    payload = '{"action": "login", "user": "alice", "ts": 1700000000000}'
+    canonical = blindkeep.canonical_json_bytes(payload)
+    py_hash = hashlib.sha256(canonical).digest()
+    rust_hash = blindkeep.sha256(canonical)
+    assert py_hash == rust_hash, "Python's hashlib and Rust's sha256 must agree"

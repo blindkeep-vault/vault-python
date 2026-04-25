@@ -2,6 +2,7 @@
 
 # Re-export native Rust crypto functions
 from blindkeep.blindkeep import (  # type: ignore[import]
+    canonical_json_bytes,
     check_policy,
     decrypt,
     decrypt_auto,
@@ -16,6 +17,7 @@ from blindkeep.blindkeep import (  # type: ignore[import]
     derive_subkey_salted,
     encrypt,
     encrypt_v1,
+    event_log_leaf_hash,
     generate_bip39_mnemonic,
     generate_keypair,
     generate_random_key,
@@ -34,6 +36,7 @@ from blindkeep.blindkeep import (  # type: ignore[import]
     unwrap_key,
     unwrap_key_v1,
     unwrap_link_grant_key,
+    verify_inclusion,
     verify_notarization,
     wrap_drop_key,
     wrap_key_for_grant,
@@ -70,6 +73,10 @@ __all__ = [
     "check_policy",
     "sha256",
     "verify_notarization",
+    # Event log / Merkle
+    "canonical_json_bytes",
+    "event_log_leaf_hash",
+    "verify_inclusion",
     # Padding
     "pad_plaintext",
     "unpad_plaintext",

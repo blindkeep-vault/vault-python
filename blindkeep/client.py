@@ -18,6 +18,10 @@ from .types import (
     DeadmanStatus,
     DropCreateResponse,
     DropResponse,
+    EventLogAppendResponse,
+    EventLogEntryResponse,
+    EventLogProofResponse,
+    EventLogResponse,
     GrantAccessResponse,
     GrantResponse,
     GroupResponse,
@@ -901,6 +905,124 @@ class VaultClient(_VaultClientBase):
     def get_notary_key(self) -> NotaryKeyResponse:
         """Get the server's notary public key (no auth required)."""
         return self._json(self._get("/notary/key", auth=False))
+
+    # ── Event Logs ────────────────────────────────────────────────────────
+
+    def create_event_log(
+        self,
+        name: str,
+        schema_uri: str | None = None,
+        signing_pubkey: str | None = None,
+        rate_limit_per_min: int | None = None,
+    ) -> EventLogResponse:
+        """Create a tamper-evident append-only event log.
+
+        Args:
+            name: Log name (1-100 chars, unique per user).
+            schema_uri: Optional URI describing the event schema.
+            signing_pubkey: Optional hex-encoded Ed25519 verifying key. When
+                set, every appended entry must include a `client_signature`
+                that verifies under this key.
+            rate_limit_per_min: Optional per-(api_key, log) rate limit
+                (1..=100000, defaults to 1000 server-side).
+
+        Raises:
+            VaultAPIError: 409 if a log with this name already exists.
+        """
+        body: dict[str, Any] = {"name": name}
+        if schema_uri is not None:
+            body["schema_uri"] = schema_uri
+        if signing_pubkey is not None:
+            body["signing_pubkey"] = signing_pubkey
+        if rate_limit_per_min is not None:
+            body["rate_limit_per_min"] = rate_limit_per_min
+        return self._json(self._post("/event-logs", json=body))
+
+    def list_event_logs(self) -> list[EventLogResponse]:
+        """List the user's event logs.
+
+        Scoped API keys with an `event_log_read` allowlist see only logs
+        in their allowlist; owner sessions see everything.
+        """
+        return self._json(self._get("/event-logs"))
+
+    def get_event_log(self, log_id: str) -> EventLogResponse:
+        """Get a single event log by ID."""
+        return self._json(self._get(f"/event-logs/{log_id}"))
+
+    def delete_event_log(self, log_id: str) -> None:
+        """Delete an event log and its entries.
+
+        Owner-only — scoped API keys cannot delete logs even with read+write
+        scope. Existing inclusion-proof certificates remain valid against
+        historical roots; the server just stops answering queries for this
+        log's entries.
+        """
+        self._delete(f"/event-logs/{log_id}")
+
+    def append_event_log_entry(
+        self,
+        log_id: str,
+        event: Any,
+        client_signature: str | None = None,
+    ) -> EventLogAppendResponse:
+        """Append an entry to an event log.
+
+        The server canonicalizes `event`, computes its SHA-256 (the
+        `payload_hash`), assigns a `seq`, appends a Merkle leaf, and
+        returns the inline inclusion proof so callers can store the
+        certificate without a follow-up GET.
+
+        Args:
+            log_id: The target log's UUID.
+            event: JSON-serializable payload (object, array, or scalar).
+                Floats are rejected (canonical form is integer-only).
+            client_signature: Hex-encoded Ed25519 signature over the
+                canonical-JSON payload bytes. Required when the log was
+                created with a `signing_pubkey`; rejected by the server
+                otherwise.
+
+        Raises:
+            VaultAPIError: 400 on invalid payload, 403 on bad signature
+                or scope, 429 on per-log rate-limit exceedance.
+        """
+        body: dict[str, Any] = {"event": event}
+        if client_signature is not None:
+            body["client_signature"] = client_signature
+        return self._json(self._post(f"/event-logs/{log_id}/entries", json=body))
+
+    def list_event_log_entries(
+        self,
+        log_id: str,
+        from_seq: int | None = None,
+        limit: int | None = None,
+    ) -> list[EventLogEntryResponse]:
+        """List entries in an event log, paginated by `seq`.
+
+        Args:
+            log_id: The log's UUID.
+            from_seq: Lowest seq to return (defaults to 1).
+            limit: Page size (1..=1000, defaults to 100).
+        """
+        params: dict[str, Any] = {}
+        if from_seq is not None:
+            params["from_seq"] = from_seq
+        if limit is not None:
+            params["limit"] = limit
+        return self._json(self._get(f"/event-logs/{log_id}/entries", params=params or None))
+
+    def get_event_log_entry(self, log_id: str, seq: int) -> EventLogEntryResponse:
+        """Fetch a single entry by `seq`."""
+        return self._json(self._get(f"/event-logs/{log_id}/entries/{seq}"))
+
+    def get_event_log_entry_proof(self, log_id: str, seq: int) -> EventLogProofResponse:
+        """Fetch the inclusion-proof certificate for an entry.
+
+        The cert mirrors the notarization-certificate shape so the same
+        offline verifier can consume both. Use `verify_inclusion` and
+        `verify_notarization` to check it without server round-trips.
+        """
+        return self._json(self._get(f"/event-logs/{log_id}/entries/{seq}/proof"))
 
     # ── Wills ─────────────────────────────────────────────────────────────
 
@@ -1787,6 +1909,63 @@ class AsyncVaultClient(_VaultClientBase):
 
     async def get_notary_key(self) -> NotaryKeyResponse:
         return self._json(await self._get("/notary/key", auth=False))
+
+    # ── Event Logs ────────────────────────────────────────────────────────
+
+    async def create_event_log(
+        self,
+        name: str,
+        schema_uri: str | None = None,
+        signing_pubkey: str | None = None,
+        rate_limit_per_min: int | None = None,
+    ) -> EventLogResponse:
+        body: dict[str, Any] = {"name": name}
+        if schema_uri is not None:
+            body["schema_uri"] = schema_uri
+        if signing_pubkey is not None:
+            body["signing_pubkey"] = signing_pubkey
+        if rate_limit_per_min is not None:
+            body["rate_limit_per_min"] = rate_limit_per_min
+        return self._json(await self._post("/event-logs", json=body))
+
+    async def list_event_logs(self) -> list[EventLogResponse]:
+        return self._json(await self._get("/event-logs"))
+
+    async def get_event_log(self, log_id: str) -> EventLogResponse:
+        return self._json(await self._get(f"/event-logs/{log_id}"))
+
+    async def delete_event_log(self, log_id: str) -> None:
+        await self._delete(f"/event-logs/{log_id}")
+
+    async def append_event_log_entry(
+        self,
+        log_id: str,
+        event: Any,
+        client_signature: str | None = None,
+    ) -> EventLogAppendResponse:
+        body: dict[str, Any] = {"event": event}
+        if client_signature is not None:
+            body["client_signature"] = client_signature
+        return self._json(await self._post(f"/event-logs/{log_id}/entries", json=body))
+
+    async def list_event_log_entries(
+        self,
+        log_id: str,
+        from_seq: int | None = None,
+        limit: int | None = None,
+    ) -> list[EventLogEntryResponse]:
+        params: dict[str, Any] = {}
+        if from_seq is not None:
+            params["from_seq"] = from_seq
+        if limit is not None:
+            params["limit"] = limit
+        return self._json(await self._get(f"/event-logs/{log_id}/entries", params=params or None))
+
+    async def get_event_log_entry(self, log_id: str, seq: int) -> EventLogEntryResponse:
+        return self._json(await self._get(f"/event-logs/{log_id}/entries/{seq}"))
+
+    async def get_event_log_entry_proof(self, log_id: str, seq: int) -> EventLogProofResponse:
+        return self._json(await self._get(f"/event-logs/{log_id}/entries/{seq}/proof"))
 
     # ── Wills ─────────────────────────────────────────────────────────────
 

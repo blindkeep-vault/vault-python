@@ -215,3 +215,189 @@ class TestAsyncVaultClient:
             async with AsyncVaultClient(base_url=BASE, token="bad") as c:
                 with pytest.raises(VaultAPIError):
                     await c.me()
+
+
+# ── Event log client tests ───────────────────────────────────────────────────
+
+
+class TestEventLogClient:
+    def _log_response(self, name: str = "audit-log") -> dict:
+        return {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "name": name,
+            "schema_uri": None,
+            "signing_pubkey": None,
+            "rate_limit_per_min": 1000,
+            "created_at": "2026-04-25T00:00:00Z",
+        }
+
+    def test_create_event_log_minimal(self):
+        with respx.mock:
+            route = respx.post(f"{BASE}/event-logs").mock(
+                return_value=httpx.Response(201, json=self._log_response())
+            )
+            c = VaultClient(base_url=BASE, token="t")
+            log = c.create_event_log("audit-log")
+            assert log["name"] == "audit-log"
+            sent = json.loads(route.calls[0].request.content)
+            assert sent == {"name": "audit-log"}
+
+    def test_create_event_log_with_options(self):
+        with respx.mock:
+            route = respx.post(f"{BASE}/event-logs").mock(
+                return_value=httpx.Response(201, json=self._log_response())
+            )
+            c = VaultClient(base_url=BASE, token="t")
+            c.create_event_log(
+                "audit-log",
+                schema_uri="https://example/schema.json",
+                signing_pubkey="ab" * 32,
+                rate_limit_per_min=500,
+            )
+            sent = json.loads(route.calls[0].request.content)
+            assert sent == {
+                "name": "audit-log",
+                "schema_uri": "https://example/schema.json",
+                "signing_pubkey": "ab" * 32,
+                "rate_limit_per_min": 500,
+            }
+
+    def test_list_event_logs(self):
+        with respx.mock:
+            respx.get(f"{BASE}/event-logs").mock(
+                return_value=httpx.Response(200, json=[self._log_response("a"), self._log_response("b")])
+            )
+            c = VaultClient(base_url=BASE, token="t")
+            logs = c.list_event_logs()
+            assert [r["name"] for r in logs] == ["a", "b"]
+
+    def test_get_event_log(self):
+        with respx.mock:
+            respx.get(f"{BASE}/event-logs/log-1").mock(
+                return_value=httpx.Response(200, json=self._log_response())
+            )
+            c = VaultClient(base_url=BASE, token="t")
+            log = c.get_event_log("log-1")
+            assert log["id"].endswith("0001")
+
+    def test_delete_event_log(self):
+        with respx.mock:
+            respx.delete(f"{BASE}/event-logs/log-1").mock(
+                return_value=httpx.Response(204)
+            )
+            c = VaultClient(base_url=BASE, token="t")
+            assert c.delete_event_log("log-1") is None
+
+    def test_append_event_log_entry_unsigned(self):
+        append_resp = {
+            "id": "11111111-1111-1111-1111-111111111111",
+            "seq": 1,
+            "payload_hash": "ab" * 32,
+            "tree_index": 0,
+            "tree_size": 1,
+            "tree_root": "cd" * 32,
+            "server_signature": "Zg==",
+            "signing_key": "Zg==",
+            "timestamp": "2026-04-25T00:00:00Z",
+            "timestamp_millis": 1745539200000,
+            "inclusion_proof": [],
+        }
+        with respx.mock:
+            route = respx.post(f"{BASE}/event-logs/log-1/entries").mock(
+                return_value=httpx.Response(201, json=append_resp)
+            )
+            c = VaultClient(base_url=BASE, token="t")
+            r = c.append_event_log_entry("log-1", {"k": "v"})
+            assert r["seq"] == 1
+            sent = json.loads(route.calls[0].request.content)
+            assert sent == {"event": {"k": "v"}}
+
+    def test_append_event_log_entry_signed(self):
+        with respx.mock:
+            route = respx.post(f"{BASE}/event-logs/log-1/entries").mock(
+                return_value=httpx.Response(201, json={
+                    "id": "11111111-1111-1111-1111-111111111111", "seq": 1,
+                    "payload_hash": "ab" * 32, "tree_index": 0, "tree_size": 1,
+                    "tree_root": "cd" * 32, "server_signature": "Zg==",
+                    "signing_key": "Zg==", "timestamp": "2026-04-25T00:00:00Z",
+                    "timestamp_millis": 1745539200000, "inclusion_proof": [],
+                })
+            )
+            c = VaultClient(base_url=BASE, token="t")
+            sig = "ab" * 64
+            c.append_event_log_entry("log-1", {"k": "v"}, client_signature=sig)
+            sent = json.loads(route.calls[0].request.content)
+            assert sent == {"event": {"k": "v"}, "client_signature": sig}
+
+    def test_list_event_log_entries_with_pagination(self):
+        with respx.mock:
+            route = respx.get(f"{BASE}/event-logs/log-1/entries").mock(
+                return_value=httpx.Response(200, json=[])
+            )
+            c = VaultClient(base_url=BASE, token="t")
+            c.list_event_log_entries("log-1", from_seq=42, limit=200)
+            params = dict(route.calls[0].request.url.params)
+            assert params == {"from_seq": "42", "limit": "200"}
+
+    def test_get_event_log_entry(self):
+        with respx.mock:
+            respx.get(f"{BASE}/event-logs/log-1/entries/7").mock(
+                return_value=httpx.Response(200, json={
+                    "id": "11111111-1111-1111-1111-111111111111", "log_id": "log-1",
+                    "seq": 7, "payload_hash": "ab" * 32, "payload": {"k": "v"},
+                    "client_signature": None, "tree_index": 6, "tree_size": 7,
+                    "tree_root": "cd" * 32, "server_signature": "Zg==",
+                    "timestamp": "2026-04-25T00:00:00Z", "timestamp_millis": 1745539200000,
+                })
+            )
+            c = VaultClient(base_url=BASE, token="t")
+            entry = c.get_event_log_entry("log-1", 7)
+            assert entry["seq"] == 7
+
+    def test_get_event_log_entry_proof(self):
+        cert = {
+            "version": 1, "kind": "event_log_entry",
+            "log": {"id": "log-1", "name": "audit-log", "signing_pubkey": None},
+            "entry": {
+                "id": "11111111-1111-1111-1111-111111111111", "seq": 1,
+                "payload_hash": "ab" * 32, "client_signature": None,
+                "timestamp": "2026-04-25T00:00:00Z", "timestamp_millis": 1745539200000,
+            },
+            "tree": {"index": 0, "size": 1, "root": "cd" * 32},
+            "inclusion_proof": [], "server_signature": "Zg==", "signing_key": "Zg==",
+            "anchors": [],
+        }
+        with respx.mock:
+            respx.get(f"{BASE}/event-logs/log-1/entries/1/proof").mock(
+                return_value=httpx.Response(200, json=cert)
+            )
+            c = VaultClient(base_url=BASE, token="t")
+            r = c.get_event_log_entry_proof("log-1", 1)
+            assert r["kind"] == "event_log_entry"
+            assert r["entry"]["payload_hash"] == "ab" * 32
+
+    def test_offline_inclusion_verify_after_append(self):
+        """Mirror of vault-api/tests/event_log.rs::append_and_verify_offline:
+        the seq=1 single-leaf tree's root equals the leaf hash, so a Python
+        client can reconstruct it and call verify_inclusion offline."""
+        import blindkeep as bk
+        import hashlib
+
+        # The server would return these values after an append. We reconstruct
+        # them locally so the test stays a pure unit test (no live API).
+        entry_id = "11111111-1111-1111-1111-111111111111"
+        payload = '{"event": {"k": "v"}}'
+        canonical = bk.canonical_json_bytes(payload)
+        payload_hash = hashlib.sha256(canonical).digest()
+        timestamp_ms = 1745539200000
+
+        # In a 1-leaf tree, the leaf hash IS the root.
+        leaf = bk.event_log_leaf_hash(entry_id, payload_hash, timestamp_ms)
+
+        # Server returns this in the append response — we just check our
+        # client-side recomputation matches what the server would compute.
+        assert bk.verify_inclusion(leaf, 0, 1, [], leaf) is True
+
+        # Tampered root must fail.
+        tampered_root = bytes(32)
+        assert bk.verify_inclusion(leaf, 0, 1, [], tampered_root) is False

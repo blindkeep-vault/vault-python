@@ -237,6 +237,66 @@ class NotaryKeyResponse(TypedDict):
     algorithm: str
 
 
+# ── Event Logs ────────────────────────────────────────────────────────────────
+
+class EventLogResponse(TypedDict):
+    """Metadata for a tamper-evident append-only event log."""
+
+    id: str
+    name: str
+    schema_uri: Optional[str]
+    signing_pubkey: Optional[str]
+    rate_limit_per_min: int
+    created_at: str
+
+
+class EventLogEntryResponse(TypedDict):
+    """A single entry in an event log, including its Merkle position."""
+
+    id: str
+    log_id: str
+    seq: int
+    payload_hash: str
+    payload: Any
+    client_signature: Optional[str]
+    tree_index: int
+    tree_size: int
+    tree_root: str
+    server_signature: str
+    timestamp: str
+    timestamp_millis: int
+
+
+class EventLogAppendResponse(TypedDict):
+    """Response from appending an entry — includes the inline inclusion proof."""
+
+    id: str
+    seq: int
+    payload_hash: str
+    tree_index: int
+    tree_size: int
+    tree_root: str
+    server_signature: str
+    signing_key: str
+    timestamp: str
+    timestamp_millis: int
+    inclusion_proof: list[str]
+
+
+class EventLogProofResponse(TypedDict):
+    """Inclusion-proof certificate for an event-log entry."""
+
+    version: int
+    kind: str
+    log: dict[str, Any]
+    entry: dict[str, Any]
+    tree: dict[str, Any]
+    inclusion_proof: list[str]
+    server_signature: str
+    signing_key: str
+    anchors: list[dict[str, Any]]
+
+
 # ── Wills ─────────────────────────────────────────────────────────────────────
 
 class WillResponse(TypedDict):
