@@ -340,17 +340,11 @@ fn merkle_leaf_hash<'py>(
 ) -> PyResult<Bound<'py, PyBytes>> {
     let id = uuid::Uuid::parse_str(entry_id)
         .map_err(|e| PyValueError::new_err(format!("entry_id is not a UUID: {e}")))?;
-    let ph: &[u8; 32] = payload_hash
-        .try_into()
-        .map_err(|_| PyValueError::new_err("payload_hash must be 32 bytes"))?;
-    let bh: Option<&[u8; 32]> = match blob_hash {
-        None => None,
-        Some(b) => Some(
-            b.try_into()
-                .map_err(|_| PyValueError::new_err("blob_hash must be 32 bytes"))?,
-        ),
-    };
-    let leaf = vault_core::merkle::leaf_hash(id, ph, bh, timestamp_millis);
+    let ph = to_key32(payload_hash, "payload_hash")?;
+    let bh = blob_hash
+        .map(|b| to_key32(b, "blob_hash"))
+        .transpose()?;
+    let leaf = vault_core::merkle::leaf_hash(id, &ph, bh.as_ref(), timestamp_millis);
     Ok(PyBytes::new_bound(py, &leaf))
 }
 
