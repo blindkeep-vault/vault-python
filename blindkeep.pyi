@@ -83,21 +83,6 @@ def generate_random_key() -> bytes:
 
 # ── Symmetric encryption (XChaCha20-Poly1305) ───────────────────────────
 
-def encrypt(key: bytes, plaintext: bytes) -> dict[str, bytes]:
-    """Encrypt plaintext with XChaCha20-Poly1305 (V0, no AAD).
-
-    Args:
-        key: 32-byte symmetric key.
-        plaintext: Data to encrypt.
-
-    Returns:
-        Dict with ``"ciphertext"`` and ``"nonce"`` (24 bytes).
-
-    Raises:
-        ValueError: If *key* is not 32 bytes.
-    """
-    ...
-
 def decrypt(key: bytes, ciphertext: bytes, nonce: bytes) -> bytes:
     """Decrypt ciphertext with XChaCha20-Poly1305 (V0, no AAD).
 
@@ -151,24 +136,13 @@ def decrypt_auto(key: bytes, ciphertext: bytes, nonce: bytes, aad: bytes) -> byt
 
 # ── Asymmetric key wrapping (X25519 + XChaCha20-Poly1305) ───────────────
 
-def wrap_key_for_recipient(item_key: bytes, recipient_pubkey: bytes) -> dict[str, bytes]:
-    """Wrap an item key for a recipient using X25519 key agreement (V0).
-
-    Args:
-        item_key: 32-byte key to wrap.
-        recipient_pubkey: Recipient's 32-byte X25519 public key.
-
-    Returns:
-        Dict with ``"wrapped_key"``, ``"ephemeral_pubkey"`` (32 bytes),
-        and ``"nonce"`` (24 bytes).
-
-    Raises:
-        ValueError: If either key is not 32 bytes.
-    """
-    ...
-
 def unwrap_key(privkey: bytes, ephemeral_pub: bytes, wrapped: bytes, nonce: bytes) -> bytes:
-    """Unwrap a key wrapped with :func:`wrap_key_for_recipient` (V0).
+    """Unwrap a legacy V0-wrapped key using the recipient's X25519 private key.
+
+    The matching V0 wrap helper was removed in #178; this function stays so
+    legacy ``api_key_grants`` rows with ``format_version = 0`` (and any
+    other V0-tagged blobs) remain readable. New code must wrap with
+    :func:`wrap_key_for_recipient_v1` and unwrap with :func:`unwrap_key_v1`.
 
     Args:
         privkey: Recipient's 32-byte X25519 private key.
@@ -215,6 +189,25 @@ def unwrap_key_v1(privkey: bytes, ephemeral_pub: bytes, wrapped: bytes, nonce: b
 
     Raises:
         ValueError: If key sizes are wrong or unwrapping fails.
+    """
+    ...
+
+def x25519_pubkey_from_privkey(privkey: bytes) -> bytes:
+    """Derive the X25519 public key from a 32-byte private scalar.
+
+    Used by scoped api-key consumers (vault-cli, vault-python) to
+    reconstruct the recipient pubkey :func:`unwrap_key_v1` needs to
+    rebuild the V1 HKDF salt and AAD, without an extra round-trip to
+    fetch it from the server.
+
+    Args:
+        privkey: 32-byte X25519 private key.
+
+    Returns:
+        32-byte X25519 public key (``privkey * basepoint``).
+
+    Raises:
+        ValueError: If *privkey* is not 32 bytes.
     """
     ...
 

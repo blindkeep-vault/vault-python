@@ -46,16 +46,16 @@ def derive_drop_wrapping_key(mnemonic: str, version: int = 2) -> bytes:
 
 
 def wrap_drop_key(wrapping_key: bytes, drop_key: bytes) -> bytes:
-    """Encrypt drop_key with wrapping_key. Returns nonce(24) + ciphertext."""
-    enc = blindkeep.encrypt(wrapping_key, drop_key)
+    """Encrypt drop_key with wrapping_key (V1, AAD=b'drop-wrap'). Returns nonce(24) + V1 ciphertext."""
+    enc = blindkeep.encrypt_v1(wrapping_key, drop_key, b"drop-wrap")
     return enc["nonce"] + enc["ciphertext"]
 
 
 def unwrap_drop_key(wrapping_key: bytes, wrapped: bytes) -> bytes:
-    """Decrypt wrapped drop key. Input: nonce(24) + ciphertext."""
+    """Decrypt wrapped drop key. Input: nonce(24) + V1 ciphertext."""
     nonce = wrapped[:24]
     ciphertext = wrapped[24:]
-    return blindkeep.decrypt(wrapping_key, ciphertext, nonce)
+    return blindkeep.decrypt_auto(wrapping_key, ciphertext, nonce, b"drop-wrap")
 
 
 # ── Envelope format (matches Rust CLI) ───────────────────────────────────────
@@ -160,11 +160,11 @@ def upload_drop(client: VaultClient, file_path: str) -> tuple[str, str]:
     envelope = build_envelope(file_name, file_data)
     padded = pad_plaintext(envelope)
 
-    # Generate random drop key and encrypt
+    # Generate random drop key and encrypt (V1, AAD=b"drop-blob")
     drop_key = blindkeep.generate_random_key()
-    encrypted = blindkeep.encrypt(drop_key, padded)
+    encrypted = blindkeep.encrypt_v1(drop_key, padded, b"drop-blob")
 
-    # Build blob: nonce(24) + ciphertext
+    # Build blob: nonce(24) + V1 ciphertext
     blob = encrypted["nonce"] + encrypted["ciphertext"]
 
     # Generate mnemonic and derive keys
@@ -233,7 +233,7 @@ def download_drop(client: VaultClient, mnemonic: str, output: str | None = None)
     ciphertext = blob[24:]
 
     print("Decrypting...", file=sys.stderr)
-    padded = blindkeep.decrypt(drop_key, ciphertext, nonce)
+    padded = blindkeep.decrypt_auto(drop_key, ciphertext, nonce, b"drop-blob")
     plain = unpad(padded)
     file_name, file_data = parse_envelope(plain)
 

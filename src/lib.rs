@@ -1,11 +1,18 @@
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
+use vault_core::{bindings, Zeroizing};
 
-fn to_key32(bytes: &[u8], name: &str) -> PyResult<[u8; 32]> {
-    bytes
-        .try_into()
-        .map_err(|_| PyValueError::new_err(format!("{name} must be 32 bytes")))
+// Returns Zeroizing so the parsed 32-byte key wipes on drop — a bare
+// [u8; 32] return would strand a non-zeroizing copy on the caller's stack
+// between parse and consumption.
+fn to_key32(bytes: &[u8], name: &str) -> PyResult<Zeroizing<[u8; 32]>> {
+    let mut out = Zeroizing::new([0u8; 32]);
+    if bytes.len() != 32 {
+        return Err(PyValueError::new_err(format!("{name} must be 32 bytes")));
+    }
+    out.copy_from_slice(bytes);
+    Ok(out)
 }
 
 fn to_key64(bytes: &[u8], name: &str) -> PyResult<[u8; 64]> {
@@ -43,7 +50,7 @@ fn derive_subkey<'py>(
     info: &str,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let key_arr = to_key32(master_key, "master_key")?;
-    let master = vault_core::crypto::MasterKey::from_bytes(key_arr);
+    let master = vault_core::crypto::MasterKey::from_bytes(*key_arr);
     let subkey =
         vault_core::crypto::derive_subkey(&master, info.as_bytes()).map_err(crypto_err)?;
     Ok(PyBytes::new_bound(py, subkey.as_ref()))
@@ -57,7 +64,7 @@ fn derive_subkey_salted<'py>(
     info: &str,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let key_arr = to_key32(master_key, "master_key")?;
-    let master = vault_core::crypto::MasterKey::from_bytes(key_arr);
+    let master = vault_core::crypto::MasterKey::from_bytes(*key_arr);
     let subkey = vault_core::crypto::derive_subkey_salted(&master, salt, info.as_bytes())
         .map_err(crypto_err)?;
     Ok(PyBytes::new_bound(py, subkey.as_ref()))
@@ -82,17 +89,6 @@ fn generate_random_key<'py>(py: Python<'py>) -> Bound<'py, PyBytes> {
     let mut key = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut key);
     PyBytes::new_bound(py, &key)
-}
-
-#[pyfunction]
-fn encrypt(py: Python<'_>, key: &[u8], plaintext: &[u8]) -> PyResult<Py<PyDict>> {
-    let key_arr = to_key32(key, "key")?;
-    let payload = vault_core::crypto::encrypt_item(&key_arr, plaintext).map_err(crypto_err)?;
-
-    let dict = PyDict::new_bound(py);
-    dict.set_item("ciphertext", PyBytes::new_bound(py, &payload.ciphertext))?;
-    dict.set_item("nonce", PyBytes::new_bound(py, &payload.nonce))?;
-    Ok(dict.into())
 }
 
 #[pyfunction]
@@ -138,27 +134,10 @@ fn decrypt_auto<'py>(
     Ok(PyBytes::new_bound(py, &plain))
 }
 
-#[pyfunction]
-fn wrap_key_for_recipient(
-    py: Python<'_>,
-    item_key: &[u8],
-    recipient_pubkey: &[u8],
-) -> PyResult<Py<PyDict>> {
-    let ik = to_key32(item_key, "item_key")?;
-    let pk = to_key32(recipient_pubkey, "recipient_pubkey")?;
-
-    let wrapped = vault_core::crypto::wrap_key_for_recipient(&ik, &pk).map_err(crypto_err)?;
-
-    let dict = PyDict::new_bound(py);
-    dict.set_item("wrapped_key", PyBytes::new_bound(py, &wrapped.wrapped_key))?;
-    dict.set_item(
-        "ephemeral_pubkey",
-        PyBytes::new_bound(py, &wrapped.ephemeral_pubkey),
-    )?;
-    dict.set_item("nonce", PyBytes::new_bound(py, &wrapped.nonce))?;
-    Ok(dict.into())
-}
-
+// `wrap_key_for_recipient` (V0) was removed in #178 along with its only
+// caller (`Vault.grant_api_key`); the python SDK now emits
+// `wrap_key_for_recipient_v1`. V0 `unwrap_key` stays so legacy
+// `format_version = 0` `api_key_grants` rows remain readable.
 #[pyfunction]
 fn unwrap_key<'py>(
     py: Python<'py>,
@@ -210,7 +189,14 @@ fn unwrap_key_v1<'py>(
 
     let key =
         vault_core::crypto::unwrap_key_v1(&sk, &ep, wrapped, nonce, &rpk).map_err(crypto_err)?;
-    Ok(PyBytes::new_bound(py, &key))
+    Ok(PyBytes::new_bound(py, &*key))
+}
+
+#[pyfunction]
+fn x25519_pubkey_from_privkey<'py>(py: Python<'py>, privkey: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    let sk = to_key32(privkey, "privkey")?;
+    let pubkey = vault_core::crypto::x25519_pubkey_from_privkey(&sk);
+    Ok(PyBytes::new_bound(py, &pubkey))
 }
 
 #[pyfunction]
@@ -241,7 +227,7 @@ fn unwrap_grant_key<'py>(
 
     let key = vault_core::crypto::unwrap_grant_key(&sk, &ep, grant_wrapped_key, &rpk)
         .map_err(crypto_err)?;
-    Ok(PyBytes::new_bound(py, &key))
+    Ok(PyBytes::new_bound(py, &*key))
 }
 
 #[pyfunction]
@@ -298,7 +284,7 @@ fn verify_notarization(
     Ok(vault_core::crypto::verify_notarization_signature(
         &pk,
         &ch,
-        bh.as_ref(),
+        bh.as_deref(),
         timestamp_millis,
         &tr,
         &sig,
@@ -344,7 +330,7 @@ fn merkle_leaf_hash<'py>(
     let bh = blob_hash
         .map(|b| to_key32(b, "blob_hash"))
         .transpose()?;
-    let leaf = vault_core::merkle::leaf_hash(id, &ph, bh.as_ref(), timestamp_millis);
+    let leaf = vault_core::merkle::leaf_hash(id, &ph, bh.as_deref(), timestamp_millis);
     Ok(PyBytes::new_bound(py, &leaf))
 }
 
@@ -387,8 +373,7 @@ fn pad_plaintext<'py>(py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
 
 #[pyfunction]
 fn unpad_plaintext<'py>(py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
-    let unpadded = vault_core::padding::unpad(data);
-    PyBytes::new_bound(py, unpadded)
+    PyBytes::new_bound(py, &bindings::unpad_plaintext_impl(data))
 }
 
 // ── Drops ───────────────────────────────────────────────────────────────
@@ -507,11 +492,9 @@ fn decrypt_blob<'py>(
     blob_data: &[u8],
     user_id: &str,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let ik = to_key32(item_key, "item_key")?;
-    let decrypted =
-        vault_core::client::decrypt_blob(&ik, blob_data, user_id).map_err(client_err)?;
-    let unpadded = vault_core::padding::unpad(&decrypted);
-    Ok(PyBytes::new_bound(py, unpadded))
+    let plaintext = bindings::decrypt_blob_impl(item_key, blob_data, user_id)
+        .map_err(PyValueError::new_err)?;
+    Ok(PyBytes::new_bound(py, &plaintext))
 }
 
 #[pyfunction]
@@ -554,7 +537,7 @@ fn unwrap_master_key_from_encrypted<'py>(
     user_id: &str,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let pk = to_key32(password_key, "password_key")?;
-    let master = vault_core::crypto::MasterKey::from_bytes(pk);
+    let master = vault_core::crypto::MasterKey::from_bytes(*pk);
     let result = vault_core::unlock::unwrap_master_key_from_encrypted(
         encrypted_master_key,
         &master,
@@ -571,7 +554,7 @@ fn decrypt_private_key_from_master<'py>(
     encrypted_private_key: &[u8],
 ) -> PyResult<Bound<'py, PyBytes>> {
     let mk = to_key32(master_key, "master_key")?;
-    let master = vault_core::crypto::MasterKey::from_bytes(mk);
+    let master = vault_core::crypto::MasterKey::from_bytes(*mk);
     let result = vault_core::client::decrypt_private_key_from_master(&master, encrypted_private_key)
         .map_err(client_err)?;
     Ok(PyBytes::new_bound(py, result.as_ref()))
@@ -600,7 +583,7 @@ fn decrypt_claim_secret<'py>(
     let ck = to_key32(claim_key, "claim_key")?;
     let result =
         vault_core::crypto::decrypt_claim_secret(&ck, claim_ciphertext).map_err(crypto_err)?;
-    Ok(PyBytes::new_bound(py, &result))
+    Ok(PyBytes::new_bound(py, &*result))
 }
 
 // ── API Key Helpers ─────────────────────────────────────────────────────
@@ -633,7 +616,8 @@ fn wrap_master_key<'py>(
     master_key: &[u8],
 ) -> PyResult<Bound<'py, PyBytes>> {
     let wk = to_key32(wrapping_key, "wrapping_key")?;
-    let mk = vault_core::crypto::MasterKey::from_bytes(to_key32(master_key, "master_key")?);
+    let mk_bytes = to_key32(master_key, "master_key")?;
+    let mk = vault_core::crypto::MasterKey::from_bytes(*mk_bytes);
     let wrapped = vault_core::crypto::wrap_master_key(&wk, &mk).map_err(crypto_err)?;
     Ok(PyBytes::new_bound(py, &wrapped))
 }
@@ -655,7 +639,7 @@ fn prepare_link_grant(py: Python<'_>, item_key: &[u8], file_key: Option<&[u8]>) 
         Some(b) => Some(to_key32(b, "file_key")?),
         None => None,
     };
-    let lg = vault_core::client::prepare_link_grant(&ik, fk.as_ref()).map_err(client_err)?;
+    let lg = vault_core::client::prepare_link_grant(&ik, fk.as_deref()).map_err(client_err)?;
     let dict = PyDict::new_bound(py);
     dict.set_item("wrapped_key", PyBytes::new_bound(py, &lg.wrapped_key))?;
     dict.set_item("nonce", PyBytes::new_bound(py, &lg.nonce))?;
@@ -705,7 +689,7 @@ fn unwrap_link_grant_key<'py>(
     let key = vault_core::client::unwrap_link_grant_key(
         &ck, claim_ciphertext, wrapped_key, nonce,
     ).map_err(client_err)?;
-    Ok(PyBytes::new_bound(py, &key))
+    Ok(PyBytes::new_bound(py, &*key))
 }
 
 // ── Will payload (mnemonic fallback) ────────────────────────────────────
@@ -722,8 +706,8 @@ fn prepare_will_payload_mnemonic(py: Python<'_>, user_id: &str, items: Vec<Py<Py
                 let dict = d.bind(py);
                 let item_id: String = dict.get_item("item_id")?.ok_or_else(|| PyValueError::new_err("missing item_id"))?.extract()?;
                 let item_key_bytes: Vec<u8> = dict.get_item("item_key")?.ok_or_else(|| PyValueError::new_err("missing item_key"))?.extract()?;
-                let ik = to_key32(&item_key_bytes, "item_key")?;
-                Ok(vault_core::client::WillItemKey { item_id, item_key: ik })
+                let item_key = to_key32(&item_key_bytes, "item_key")?;
+                Ok(vault_core::client::WillItemKey { item_id, item_key })
             })
         })
         .collect::<PyResult<Vec<_>>>()?;
@@ -757,8 +741,8 @@ fn prepare_will_payload(py: Python<'_>, user_id: &str, items: Vec<Py<PyDict>>, h
                 let dict = d.bind(py);
                 let item_id: String = dict.get_item("item_id")?.ok_or_else(|| PyValueError::new_err("missing item_id"))?.extract()?;
                 let item_key_bytes: Vec<u8> = dict.get_item("item_key")?.ok_or_else(|| PyValueError::new_err("missing item_key"))?.extract()?;
-                let ik = to_key32(&item_key_bytes, "item_key")?;
-                Ok(vault_core::client::WillItemKey { item_id, item_key: ik })
+                let item_key = to_key32(&item_key_bytes, "item_key")?;
+                Ok(vault_core::client::WillItemKey { item_id, item_key })
             })
         })
         .collect::<PyResult<Vec<_>>>()?;
@@ -820,14 +804,13 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(derive_subkey_salted, m)?)?;
     m.add_function(wrap_pyfunction!(generate_keypair, m)?)?;
     m.add_function(wrap_pyfunction!(generate_random_key, m)?)?;
-    m.add_function(wrap_pyfunction!(encrypt, m)?)?;
     m.add_function(wrap_pyfunction!(decrypt, m)?)?;
     m.add_function(wrap_pyfunction!(encrypt_v1, m)?)?;
     m.add_function(wrap_pyfunction!(decrypt_auto, m)?)?;
-    m.add_function(wrap_pyfunction!(wrap_key_for_recipient, m)?)?;
     m.add_function(wrap_pyfunction!(unwrap_key, m)?)?;
     m.add_function(wrap_pyfunction!(wrap_key_for_recipient_v1, m)?)?;
     m.add_function(wrap_pyfunction!(unwrap_key_v1, m)?)?;
+    m.add_function(wrap_pyfunction!(x25519_pubkey_from_privkey, m)?)?;
     m.add_function(wrap_pyfunction!(wrap_key_for_grant, m)?)?;
     m.add_function(wrap_pyfunction!(unwrap_grant_key, m)?)?;
     m.add_function(wrap_pyfunction!(decrypt_private_key, m)?)?;

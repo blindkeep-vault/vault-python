@@ -435,17 +435,3 @@ class InboxResponse(TypedDict):
     created_at: str
 
 
-class InboxInfoResponse(TypedDict):
-    """Public info for a dead drop inbox (used by senders)."""
-
-    id: str
-    label: str
-    public_key: list[int]
-
-
-class SenderUploadResponse(TypedDict):
-    """Pre-signed upload URL for sending to a dead drop inbox."""
-
-    upload_url: str
-    s3_key: str
-    inbox_id: str

@@ -51,24 +51,25 @@ filename, data = Vault.download_drop(mnemonic)
 ```python
 import blindkeep
 
-# Symmetric encryption
+# Symmetric encryption (V1, with AAD context)
 key = blindkeep.generate_random_key()
-encrypted = blindkeep.encrypt(key, b"hello world")
-plaintext = blindkeep.decrypt(key, encrypted["ciphertext"], encrypted["nonce"])
+encrypted = blindkeep.encrypt_v1(key, b"hello world", b"example-aad")
+plaintext = blindkeep.decrypt_auto(key, encrypted["ciphertext"], encrypted["nonce"], b"example-aad")
 
 # Key derivation (Argon2id + HKDF)
 master = blindkeep.derive_key("my password", b"sixteen-byte-sa!")
 auth_key = blindkeep.derive_subkey(master, "auth")
 enc_key = blindkeep.derive_subkey(master, "encryption")
 
-# X25519 key wrapping
+# X25519 key wrapping (V1: key-bound HKDF + AAD)
 keypair = blindkeep.generate_keypair()
-wrapped = blindkeep.wrap_key_for_recipient(key, keypair["public_key"])
-unwrapped = blindkeep.unwrap_key(
+wrapped = blindkeep.wrap_key_for_recipient_v1(key, keypair["public_key"])
+unwrapped = blindkeep.unwrap_key_v1(
     keypair["private_key"],
     wrapped["ephemeral_pubkey"],
     wrapped["wrapped_key"],
     wrapped["nonce"],
+    keypair["public_key"],
 )
 ```
 

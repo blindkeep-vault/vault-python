@@ -51,38 +51,22 @@ def test_derive_subkey_salted():
     assert len(salted) == 32
 
 
-def test_encrypt_decrypt_roundtrip():
+@pytest.mark.parametrize("plaintext", [b"v1 data", b""])
+def test_encrypt_v1_decrypt_auto_roundtrip(plaintext):
     key = blindkeep.generate_random_key()
-    plaintext = b"hello world"
-    result = blindkeep.encrypt(key, plaintext)
-    assert "ciphertext" in result
-    assert "nonce" in result
-    decrypted = blindkeep.decrypt(key, result["ciphertext"], result["nonce"])
-    assert decrypted == plaintext
-
-
-def test_encrypt_decrypt_empty():
-    key = blindkeep.generate_random_key()
-    result = blindkeep.encrypt(key, b"")
-    decrypted = blindkeep.decrypt(key, result["ciphertext"], result["nonce"])
-    assert decrypted == b""
-
-
-def test_decrypt_wrong_key_fails():
-    key1 = blindkeep.generate_random_key()
-    key2 = blindkeep.generate_random_key()
-    result = blindkeep.encrypt(key1, b"secret")
-    with pytest.raises(ValueError):
-        blindkeep.decrypt(key2, result["ciphertext"], result["nonce"])
-
-
-def test_encrypt_v1_decrypt_auto_roundtrip():
-    key = blindkeep.generate_random_key()
-    plaintext = b"v1 data"
     aad = b"item:user123"
     result = blindkeep.encrypt_v1(key, plaintext, aad)
     decrypted = blindkeep.decrypt_auto(key, result["ciphertext"], result["nonce"], aad)
     assert decrypted == plaintext
+
+
+def test_decrypt_auto_wrong_key_fails():
+    key1 = blindkeep.generate_random_key()
+    key2 = blindkeep.generate_random_key()
+    aad = b"item:user123"
+    result = blindkeep.encrypt_v1(key1, b"secret", aad)
+    with pytest.raises(ValueError):
+        blindkeep.decrypt_auto(key2, result["ciphertext"], result["nonce"], aad)
 
 
 def test_decrypt_auto_wrong_aad_fails():
@@ -103,20 +87,6 @@ def test_generate_random_key():
     k2 = blindkeep.generate_random_key()
     assert len(k1) == 32
     assert k1 != k2
-
-
-def test_wrap_unwrap_v0_roundtrip():
-    kp = blindkeep.generate_keypair()
-    item_key = blindkeep.generate_random_key()
-
-    wrapped = blindkeep.wrap_key_for_recipient(item_key, kp["public_key"])
-    unwrapped = blindkeep.unwrap_key(
-        kp["private_key"],
-        wrapped["ephemeral_pubkey"],
-        wrapped["wrapped_key"],
-        wrapped["nonce"],
-    )
-    assert unwrapped == item_key
 
 
 def test_wrap_unwrap_v1_roundtrip():
@@ -337,3 +307,37 @@ def test_leaf_hash_canonical_vector():
         "d43b11d71e24e03ec1a3b51716af7852a92888c7eb591ab92833bd07b3524620"
     )
     assert blindkeep.leaf_hash(entry_id, payload_hash, None, ts) == expected
+
+
+def test_all_exports_are_resolvable():
+    """Every name in `blindkeep.__all__` must resolve on the package — catches
+    the failure mode where a re-export survives in __all__ after the underlying
+    PyO3 symbol is removed (closes #181, prevents recurrence of the
+    wrap_key_for_recipient drift caught in PR #179 review)."""
+    for name in blindkeep.__all__:
+        assert hasattr(blindkeep, name), (
+            f"{name!r} listed in __all__ but not exported by blindkeep package"
+        )
+
+
+def test_native_stub_matches_native_module():
+    """Every `def name(...)` in `blindkeep/blindkeep.pyi` must be an attribute
+    of the native `blindkeep.blindkeep` module. Catches stale stub entries that
+    type-check successfully but fail at runtime (the original #181 bug, where
+    `def encrypt(...)` survived in the stub after the PyO3 wrapper was
+    removed)."""
+    import re
+    from pathlib import Path
+
+    import blindkeep.blindkeep as native
+
+    stub_path = Path(native.__file__).parent / "blindkeep.pyi"
+    assert stub_path.is_file(), f"native stub not found at {stub_path}"
+
+    declared = set(re.findall(r"^def (\w+)\(", stub_path.read_text(), re.MULTILINE))
+    assert declared, "stub parser found no `def` declarations — regex/path drift"
+
+    missing = sorted(name for name in declared if not hasattr(native, name))
+    assert not missing, (
+        f"stub declares functions not exported by native module: {missing}"
+    )

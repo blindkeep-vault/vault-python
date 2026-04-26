@@ -27,10 +27,8 @@ def cmd_encrypt(args):
     data = Path(args.file).read_bytes()
     key = blindkeep.generate_random_key()
 
-    if args.aad:
-        result = blindkeep.encrypt_v1(key, data, args.aad.encode())
-    else:
-        result = blindkeep.encrypt(key, data)
+    aad = args.aad.encode() if args.aad else b""
+    result = blindkeep.encrypt_v1(key, data, aad)
 
     # Output format: nonce (24 bytes) + ciphertext
     blob = result["nonce"] + result["ciphertext"]
@@ -58,10 +56,8 @@ def cmd_decrypt(args):
     nonce = blob[:24]
     ciphertext = blob[24:]
 
-    if args.aad:
-        plaintext = blindkeep.decrypt_auto(key, ciphertext, nonce, args.aad.encode())
-    else:
-        plaintext = blindkeep.decrypt(key, ciphertext, nonce)
+    aad = args.aad.encode() if args.aad else b""
+    plaintext = blindkeep.decrypt_auto(key, ciphertext, nonce, aad)
 
     out = args.output
     if out:
@@ -149,20 +145,17 @@ def cmd_keygen(args):
 
 
 def cmd_wrap_key(args):
-    """Wrap a key for a recipient's public key."""
+    """Wrap a key for a recipient's public key (V1 key-bound HKDF + AAD)."""
     item_key = bytes.fromhex(args.key)
     pubkey = bytes.fromhex(args.pubkey)
 
-    if args.v1:
-        wrapped = blindkeep.wrap_key_for_recipient_v1(item_key, pubkey)
-    else:
-        wrapped = blindkeep.wrap_key_for_recipient(item_key, pubkey)
+    wrapped = blindkeep.wrap_key_for_recipient_v1(item_key, pubkey)
 
     result = {
         "wrapped_key": wrapped["wrapped_key"].hex(),
         "ephemeral_pubkey": wrapped["ephemeral_pubkey"].hex(),
         "nonce": wrapped["nonce"].hex(),
-        "version": 1 if args.v1 else 0,
+        "version": 1,
     }
     print(json.dumps(result, indent=2))
 
@@ -230,11 +223,10 @@ def main():
     p = sub.add_parser("keygen", help="Generate an X25519 keypair")
     p.add_argument("-o", "--output", help="Output JSON file (default: stdout)")
 
-    # wrap-key
-    p = sub.add_parser("wrap-key", help="Wrap a key for a recipient")
+    # wrap-key (V1 only — V0 emit was removed in #178)
+    p = sub.add_parser("wrap-key", help="Wrap a key for a recipient (V1)")
     p.add_argument("--key", required=True, help="Item key to wrap (hex)")
     p.add_argument("--pubkey", required=True, help="Recipient public key (hex)")
-    p.add_argument("--v1", action="store_true", help="Use v1 key-bound wrapping")
 
     # unwrap-key
     p = sub.add_parser("unwrap-key", help="Unwrap a key")

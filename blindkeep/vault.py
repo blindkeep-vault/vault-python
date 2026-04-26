@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import secrets
 from pathlib import Path
@@ -35,6 +36,8 @@ from typing import Any
 
 import blindkeep as _crypto
 from blindkeep.client import VaultClient, VaultAPIError, DEFAULT_API_URL
+
+_logger = logging.getLogger(__name__)
 
 
 class VaultError(Exception):
@@ -1027,7 +1030,10 @@ class Vault:
             raise VaultError("Only scoped API keys need item grants")
 
         recipient_pubkey = bytes(api_key["public_key"])
-        wrapped = _crypto.wrap_key_for_recipient(item_key, recipient_pubkey)
+        # V1 X25519 wrap (key-bound HKDF salt + AAD = same salt). The server
+        # still accepts format_version=0 from older builds, but this SDK no
+        # longer emits V0.
+        wrapped = _crypto.wrap_key_for_recipient_v1(item_key, recipient_pubkey)
 
         resp = self._client.create_api_key_grant(
             key_id=key_id,
@@ -1035,6 +1041,7 @@ class Vault:
             wrapped_key=list(wrapped["wrapped_key"]),
             ephemeral_pubkey=list(wrapped["ephemeral_pubkey"]),
             nonce=list(wrapped["nonce"]),
+            format_version=1,
         )
         return resp["id"]
 
@@ -1269,56 +1276,6 @@ class Vault:
             inbox_id: ID of the inbox to delete.
         """
         self._client.delete_inbox(inbox_id)
-
-    @staticmethod
-    def send_to_inbox(
-        id_or_slug: str,
-        path_or_data: str | Path | bytes,
-        filename: str | None = None,
-        base_url: str = DEFAULT_API_URL,
-    ) -> None:
-        """Send an encrypted file to a dead drop inbox (no auth needed).
-
-        Args:
-            id_or_slug: Inbox ID or URL slug.
-            path_or_data: File path, :class:`~pathlib.Path`, or raw bytes.
-            filename: Override filename.
-            base_url: API base URL.
-
-        Raises:
-            VaultAPIError: If the inbox does not exist.
-        """
-        client = VaultClient(base_url=base_url)
-
-        if isinstance(path_or_data, (str, Path)):
-            p = Path(path_or_data)
-            file_data = p.read_bytes()
-            filename = filename or p.name
-        else:
-            file_data = path_or_data
-            filename = filename or "file"
-
-        info = client.get_inbox_info(id_or_slug)
-        recipient_pubkey = bytes(info["public_key"])
-
-        file_key = _crypto.generate_random_key()
-        envelope = _build_envelope(filename, file_data)
-        padded = _pad_plaintext(envelope)
-        encrypted = _crypto.encrypt_v1(file_key, padded, b"file-blob")
-        blob = encrypted["nonce"] + encrypted["ciphertext"]
-
-        wrapped = _crypto.wrap_key_for_recipient(file_key, recipient_pubkey)
-
-        upload = client.get_inbox_upload_url(id_or_slug, size_bytes=len(blob))
-        client.upload_blob(upload["upload_url"], blob)
-
-        client.complete_inbox_upload(
-            id_or_slug,
-            s3_key=upload["s3_key"],
-            wrapped_key=list(wrapped["wrapped_key"]),
-            nonce=list(wrapped["nonce"]),
-            size_bytes=len(blob),
-        )
 
     # ── Will & Deadman ───────────────────────────────────────────────────
 
@@ -1559,9 +1516,20 @@ class Vault:
         return result
 
     def _decrypt_scoped_items(self) -> list[tuple[str, dict[str, Any]]]:
-        """Decrypt items accessible via scoped API key grants."""
+        """Decrypt items accessible via scoped API key grants.
+
+        Dispatch on the per-row ``format_version`` the server returns. New
+        emitters write ``1``; legacy rows still exist as ``0``. Default to
+        0 if the field is missing — matches the SQL default on
+        ``api_key_grants.format_version``.
+        """
         grants = self._client.list_api_key_grants(self._api_key_id)
+        # V1 unwrap needs the API key's own X25519 public key to
+        # reconstruct the key-bound HKDF salt and AAD. Derive once.
+        api_pubkey = _crypto.x25519_pubkey_from_privkey(self._api_privkey)
         result = []
+        skipped_unwrap = 0
+        skipped_unknown_version: dict[int, int] = {}
         for grant in grants:
             item_id = grant["item_id"]
             wrapped_key = bytes(grant["wrapped_key"])
@@ -1569,13 +1537,41 @@ class Vault:
             nonce = bytes(grant["nonce"])
             if not wrapped_key or len(ephemeral_pubkey) != 32:
                 continue
+            format_version = int(grant.get("format_version", 0))
             try:
-                item_key = _crypto.unwrap_key(self._api_privkey, ephemeral_pubkey, wrapped_key, nonce)
+                if format_version == 1:
+                    item_key = _crypto.unwrap_key_v1(
+                        self._api_privkey,
+                        ephemeral_pubkey,
+                        wrapped_key,
+                        nonce,
+                        api_pubkey,
+                    )
+                elif format_version == 0:
+                    item_key = _crypto.unwrap_key(
+                        self._api_privkey, ephemeral_pubkey, wrapped_key, nonce
+                    )
+                else:
+                    skipped_unknown_version[format_version] = (
+                        skipped_unknown_version.get(format_version, 0) + 1
+                    )
+                    continue
             except ValueError:
+                skipped_unwrap += 1
                 continue
             blob_dict = self._try_decrypt_blob(item_id, item_key)
             if blob_dict is not None:
                 result.append((item_id, blob_dict))
+        if skipped_unwrap:
+            _logger.warning(
+                "%d api-key grant(s) could not be unwrapped (key mismatch, tamper, or corruption)",
+                skipped_unwrap,
+            )
+        if skipped_unknown_version:
+            _logger.warning(
+                "api-key grants skipped due to unknown format_version (SDK may be out of date): %s",
+                skipped_unknown_version,
+            )
         return result
 
     def _find_item(self, label: str) -> tuple[str, dict[str, Any]]:

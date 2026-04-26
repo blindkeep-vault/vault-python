@@ -33,9 +33,10 @@ def main():
         # Generate X25519 keypair
         keypair = blindkeep.generate_keypair()
 
-        # Encrypt private key with encryption subkey
-        enc_privkey = blindkeep.encrypt(enc_subkey, keypair["private_key"])
-        enc_master = blindkeep.encrypt(enc_subkey, master_key)
+        # Encrypt private key with encryption subkey (V1, empty AAD at registration —
+        # user_id is unknown until the server assigns it).
+        enc_privkey = blindkeep.encrypt_v1(enc_subkey, keypair["private_key"], b"privkey")
+        enc_master = blindkeep.encrypt_v1(enc_subkey, master_key, b"")
 
         auth_resp = client.register(
             email=email,
@@ -51,10 +52,11 @@ def main():
         # ── Store encrypted item ──────────────────────────────────────
         item_key = blindkeep.generate_random_key()
         plaintext = b"my secret password: hunter2"
-        encrypted = blindkeep.encrypt(item_key, plaintext)
+        item_aad = f"item:{auth_resp['user_id']}".encode()
+        encrypted = blindkeep.encrypt_v1(item_key, plaintext, item_aad)
 
-        # Wrap item key with user's public key
-        wrapped = blindkeep.wrap_key_for_recipient(item_key, keypair["public_key"])
+        # Wrap item key with user's public key (V1 key-bound HKDF + AAD)
+        wrapped = blindkeep.wrap_key_for_recipient_v1(item_key, keypair["public_key"])
 
         # Get presigned upload URL and upload blob
         upload = client.get_upload_url(size_bytes=len(encrypted["ciphertext"]))
@@ -74,13 +76,14 @@ def main():
 
         # ── Download and decrypt ──────────────────────────────────────
         blob = client.get_item_blob(item["id"])
-        recovered_key = blindkeep.unwrap_key(
+        recovered_key = blindkeep.unwrap_key_v1(
             keypair["private_key"],
             bytes(wrapped["ephemeral_pubkey"]),
             bytes(wrapped["wrapped_key"]),
             bytes(wrapped["nonce"]),
+            keypair["public_key"],
         )
-        decrypted = blindkeep.decrypt(recovered_key, blob, bytes(encrypted["nonce"]))
+        decrypted = blindkeep.decrypt_auto(recovered_key, blob, bytes(encrypted["nonce"]), item_aad)
         print(f"Decrypted:  {decrypted.decode()}")
         assert decrypted == plaintext
 

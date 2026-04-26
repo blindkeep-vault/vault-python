@@ -27,24 +27,25 @@ pip install target/wheels/blindkeep-*.whl
 ```python
 import blindkeep
 
-# Encrypt and decrypt
+# Encrypt and decrypt (V1, AAD binds the ciphertext to a context string)
 key = blindkeep.generate_random_key()
-encrypted = blindkeep.encrypt(key, b"hello world")
-plaintext = blindkeep.decrypt(key, encrypted["ciphertext"], encrypted["nonce"])
+encrypted = blindkeep.encrypt_v1(key, b"hello world", b"example-aad")
+plaintext = blindkeep.decrypt_auto(key, encrypted["ciphertext"], encrypted["nonce"], b"example-aad")
 assert plaintext == b"hello world"
 
 # Key derivation (Argon2id)
 master = blindkeep.derive_key("my password", b"sixteen-byte-sa!")
 subkey = blindkeep.derive_subkey(master, "encryption")
 
-# X25519 keypair and key wrapping
+# X25519 keypair and key wrapping (V1: key-bound HKDF + AAD)
 keypair = blindkeep.generate_keypair()
-wrapped = blindkeep.wrap_key_for_recipient(key, keypair["public_key"])
-unwrapped = blindkeep.unwrap_key(
+wrapped = blindkeep.wrap_key_for_recipient_v1(key, keypair["public_key"])
+unwrapped = blindkeep.unwrap_key_v1(
     keypair["private_key"],
     wrapped["ephemeral_pubkey"],
     wrapped["wrapped_key"],
     wrapped["nonce"],
+    keypair["public_key"],
 )
 assert unwrapped == key
 ```
@@ -84,30 +85,22 @@ Derive a 32-byte subkey with an explicit HKDF salt.
 
 All encryption uses XChaCha20-Poly1305 (256-bit key, 192-bit nonce).
 
-#### `encrypt(key: bytes, plaintext: bytes) -> dict[str, bytes]`
-
-Encrypt plaintext. Returns `{"ciphertext": bytes, "nonce": bytes}`.
-
-```python
-result = blindkeep.encrypt(key, b"secret data")
-# result["ciphertext"], result["nonce"]
-```
-
-#### `decrypt(key: bytes, ciphertext: bytes, nonce: bytes) -> bytes`
-
-Decrypt ciphertext. Raises `ValueError` on authentication failure.
-
 #### `encrypt_v1(key: bytes, plaintext: bytes, aad: bytes) -> dict[str, bytes]`
 
-V1 encryption with Additional Authenticated Data (AAD). Ciphertext is prefixed with a `0x01` version byte.
+Encrypt plaintext, binding the ciphertext to an AAD context string.
+Returns `{"ciphertext": bytes, "nonce": bytes}` where `ciphertext` is V1-framed
+(prefixed with `0x01`).
 
 ```python
-result = blindkeep.encrypt_v1(key, b"data", b"item:user123")
+result = blindkeep.encrypt_v1(key, b"secret data", b"example-aad")
+# result["ciphertext"], result["nonce"]
 ```
 
 #### `decrypt_auto(key: bytes, ciphertext: bytes, nonce: bytes, aad: bytes) -> bytes`
 
-Decrypt with automatic version detection. V1 ciphertext (starts with `0x01`) uses AAD; V0 ignores it.
+Decrypt ciphertext with auto V0/V1 detection (checks first byte). The AAD
+must match what was passed to `encrypt_v1`. Raises `ValueError` on
+authentication failure.
 
 ### Key wrapping (X25519 ECDH)
 
@@ -119,23 +112,25 @@ Generate an X25519 keypair. Returns `{"private_key": bytes, "public_key": bytes}
 
 Generate 32 cryptographically random bytes.
 
-#### `wrap_key_for_recipient(item_key: bytes, recipient_pubkey: bytes) -> dict[str, bytes]`
+#### `wrap_key_for_recipient_v1(item_key: bytes, recipient_pubkey: bytes) -> dict[str, bytes]`
 
-Wrap a 32-byte item key for a recipient using X25519 ECDH + HKDF + XChaCha20-Poly1305.
+Wrap a 32-byte item key for a recipient using X25519 ECDH + HKDF + XChaCha20-Poly1305 with a key-bound HKDF salt (`ephemeral_pubkey || recipient_pubkey`) and matching AAD.
 
 Returns `{"wrapped_key": bytes, "ephemeral_pubkey": bytes, "nonce": bytes}`.
 
-#### `unwrap_key(privkey: bytes, ephemeral_pub: bytes, wrapped: bytes, nonce: bytes) -> bytes`
-
-Unwrap a key using the recipient's private key.
-
-#### `wrap_key_for_recipient_v1(item_key: bytes, recipient_pubkey: bytes) -> dict[str, bytes]`
-
-V1 wrapping with key-bound HKDF salt (`ephemeral_pubkey || recipient_pubkey`) and AAD.
+The legacy V0 helper (`wrap_key_for_recipient`) was removed in #178.
 
 #### `unwrap_key_v1(privkey: bytes, ephemeral_pub: bytes, wrapped: bytes, nonce: bytes, recipient_pubkey: bytes) -> bytes`
 
-V1 unwrap. Requires recipient public key to reconstruct the HKDF salt.
+V1 unwrap. Requires the recipient's public key to reconstruct the HKDF salt and AAD.
+
+#### `unwrap_key(privkey: bytes, ephemeral_pub: bytes, wrapped: bytes, nonce: bytes) -> bytes`
+
+V0 unwrap (no AAD). Retained for reading legacy `format_version = 0` rows; new code emits V1.
+
+#### `x25519_pubkey_from_privkey(privkey: bytes) -> bytes`
+
+Derive the X25519 public key from a 32-byte private scalar (`privkey * basepoint`). Useful when only the private half is held — e.g. a scoped api-key consumer reconstructing the recipient pubkey that `unwrap_key_v1` needs.
 
 ### Utilities
 
@@ -192,9 +187,9 @@ with VaultClient(base_url="https://blindkeep.com") as client:
         size_bytes=len(ciphertext),
     )
 
-    # Download and decrypt
+    # Download and decrypt (decrypt_auto handles V0/V1 framing)
     blob = client.get_item_blob(item["id"])
-    plaintext = blindkeep.decrypt(item_key, blob, nonce)
+    plaintext = blindkeep.decrypt_auto(item_key, blob, nonce, item_aad)
 
     # Share via grant
     grant = client.create_grant(
@@ -237,7 +232,7 @@ async with AsyncVaultClient(base_url="https://blindkeep.com") as client:
 | Passkeys | `passkey_register_begin`, `passkey_register_finish`, `passkey_auth_begin`, `passkey_auth_finish`, `passkey_activate_prf_begin`, `passkey_activate_prf_finish`, `list_passkeys`, `delete_passkey` | Mixed |
 | Billing | `get_balance`, `get_billing_history`, `create_checkout` | JWT |
 | Audit | `get_audit_log`, `report_event` | JWT |
-| Dead Drop Inboxes | `create_inbox`, `list_inboxes`, `delete_inbox`, `get_inbox_info`, `get_inbox_upload_url`, `complete_inbox_upload` | Mixed |
+| Dead Drop Inboxes | `create_inbox`, `list_inboxes`, `delete_inbox` | JWT |
 | Utility | `get_public_key`, `get_config` | Public |
 
 ### Error handling

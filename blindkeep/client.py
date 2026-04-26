@@ -26,7 +26,6 @@ from .types import (
     GrantResponse,
     GroupResponse,
     HeirAccessResponse,
-    InboxInfoResponse,
     InboxResponse,
     ItemResponse,
     LookupResponse,
@@ -35,7 +34,6 @@ from .types import (
     NotaryKeyResponse,
     PasskeyInfo,
     RecoveryParamsResponse,
-    SenderUploadResponse,
     ShareResult,
     TopupEntry,
     UploadUrlResponse,
@@ -1335,6 +1333,7 @@ class VaultClient(_VaultClientBase):
         wrapped_key: list[int],
         ephemeral_pubkey: list[int],
         nonce: list[int],
+        format_version: int = 1,
     ) -> ApiKeyGrantResponse:
         """Grant a scoped API key access to a specific item.
 
@@ -1344,12 +1343,18 @@ class VaultClient(_VaultClientBase):
             wrapped_key: Item key wrapped to the API key's public key.
             ephemeral_pubkey: Ephemeral X25519 public key.
             nonce: Encryption nonce.
+            format_version: Wire format of *wrapped_key*. ``1`` = V1
+                (key-bound HKDF salt + AAD), the only format this SDK
+                emits since #178. ``0`` is accepted by the server for
+                back-compat with legacy emitters but should not be
+                produced by new client code.
         """
         return self._json(self._post(f"/api-keys/{key_id}/grants", json={
             "item_id": item_id,
             "wrapped_key": wrapped_key,
             "ephemeral_pubkey": ephemeral_pubkey,
             "nonce": nonce,
+            "format_version": format_version,
         }))
 
     def list_api_key_grants(self, key_id: str) -> list[ApiKeyGrantResponse]:
@@ -1383,43 +1388,6 @@ class VaultClient(_VaultClientBase):
     def delete_inbox(self, inbox_id: str) -> None:
         """Delete a dead-drop inbox by ID."""
         self._delete(f"/dead-drops/{inbox_id}")
-
-    def get_inbox_info(self, id_or_slug: str) -> InboxInfoResponse:
-        """Get public inbox info by ID or slug (no auth required)."""
-        return self._json(self._get(f"/inbox/{id_or_slug}", auth=False))
-
-    def get_inbox_upload_url(self, id_or_slug: str, size_bytes: int) -> SenderUploadResponse:
-        """Get a pre-signed upload URL for submitting to an inbox (no auth required).
-
-        Args:
-            id_or_slug: Inbox ID or slug.
-            size_bytes: Size of the file to upload.
-        """
-        return self._json(self._post(f"/inbox/{id_or_slug}/upload-url", auth=False, json={"size_bytes": size_bytes}))
-
-    def complete_inbox_upload(
-        self,
-        id_or_slug: str,
-        s3_key: str,
-        wrapped_key: list[int],
-        nonce: list[int],
-        size_bytes: int,
-    ) -> dict[str, Any]:
-        """Complete an inbox submission after uploading the blob (no auth required).
-
-        Args:
-            id_or_slug: Inbox ID or slug.
-            s3_key: S3 object key from the upload URL.
-            wrapped_key: Submission key wrapped to the inbox owner's public key.
-            nonce: Encryption nonce.
-            size_bytes: Uploaded blob size in bytes.
-        """
-        return self._json(self._post(f"/inbox/{id_or_slug}/complete", auth=False, json={
-            "s3_key": s3_key,
-            "wrapped_key": wrapped_key,
-            "nonce": nonce,
-            "size_bytes": size_bytes,
-        }))
 
     # ── Utility ───────────────────────────────────────────────────────────
 
@@ -2139,12 +2107,14 @@ class AsyncVaultClient(_VaultClientBase):
         wrapped_key: list[int],
         ephemeral_pubkey: list[int],
         nonce: list[int],
+        format_version: int = 1,
     ) -> ApiKeyGrantResponse:
         return self._json(await self._post(f"/api-keys/{key_id}/grants", json={
             "item_id": item_id,
             "wrapped_key": wrapped_key,
             "ephemeral_pubkey": ephemeral_pubkey,
             "nonce": nonce,
+            "format_version": format_version,
         }))
 
     async def list_api_key_grants(self, key_id: str) -> list[ApiKeyGrantResponse]:
@@ -2169,18 +2139,8 @@ class AsyncVaultClient(_VaultClientBase):
     async def delete_inbox(self, inbox_id: str) -> None:
         await self._delete(f"/dead-drops/{inbox_id}")
 
-    async def get_inbox_info(self, id_or_slug: str) -> InboxInfoResponse:
-        return self._json(await self._get(f"/inbox/{id_or_slug}", auth=False))
-
-    async def get_inbox_upload_url(self, id_or_slug: str, size_bytes: int) -> SenderUploadResponse:
-        return self._json(await self._post(f"/inbox/{id_or_slug}/upload-url", auth=False, json={"size_bytes": size_bytes}))
-
-    async def complete_inbox_upload(
-        self, id_or_slug: str, s3_key: str, wrapped_key: list[int], nonce: list[int], size_bytes: int,
-    ) -> dict[str, Any]:
-        return self._json(await self._post(f"/inbox/{id_or_slug}/complete", auth=False, json={
-            "s3_key": s3_key, "wrapped_key": wrapped_key, "nonce": nonce, "size_bytes": size_bytes,
-        }))
+    # See sync-client comment above: the inbox sender helpers were removed
+    # in #178 because the paths and wrapped_key shape were both wrong.
 
     # ── Utility ───────────────────────────────────────────────────────────
 
