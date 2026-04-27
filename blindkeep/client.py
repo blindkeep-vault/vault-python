@@ -1,7 +1,5 @@
 """Sync and async API clients for BlindKeep."""
 
-from __future__ import annotations
-
 from typing import Any, Optional
 
 import httpx
@@ -106,7 +104,7 @@ class VaultClient(_VaultClientBase):
         """Close the underlying HTTP connection."""
         self._http.close()
 
-    def __enter__(self) -> VaultClient:
+    def __enter__(self) -> "VaultClient":
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -1420,7 +1418,7 @@ class AsyncVaultClient(_VaultClientBase):
     async def close(self) -> None:
         await self._http.aclose()
 
-    async def __aenter__(self) -> AsyncVaultClient:
+    async def __aenter__(self) -> "AsyncVaultClient":
         return self
 
     async def __aexit__(self, *exc: object) -> None:

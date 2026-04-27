@@ -24,8 +24,6 @@ Usage::
     vault.grant("prod/db-password", "colleague@example.com")
 """
 
-from __future__ import annotations
-
 import base64
 import json
 import logging
@@ -84,7 +82,7 @@ class Vault:
         email: str,
         password: str,
         base_url: str = DEFAULT_API_URL,
-    ) -> Vault:
+    ) -> "Vault":
         """Log in with *email* and *password*, returning an unlocked Vault.
 
         Args:
@@ -143,7 +141,7 @@ class Vault:
         email: str,
         password: str,
         base_url: str = DEFAULT_API_URL,
-    ) -> Vault:
+    ) -> "Vault":
         """Create a new account and return an unlocked Vault.
 
         Args:
@@ -197,7 +195,7 @@ class Vault:
         cls,
         api_key: str,
         base_url: str = DEFAULT_API_URL,
-    ) -> Vault:
+    ) -> "Vault":
         """Authenticate with a ``vk_``-prefixed API key.
 
         Args:
@@ -267,7 +265,7 @@ class Vault:
         """Close the underlying HTTP client."""
         self._client.close()
 
-    def __enter__(self) -> Vault:
+    def __enter__(self) -> "Vault":
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -1642,7 +1640,7 @@ class AsyncVault:
         self._public_key = public_key
 
     @classmethod
-    async def login(cls, email: str, password: str, base_url: str = DEFAULT_API_URL) -> AsyncVault:
+    async def login(cls, email: str, password: str, base_url: str = DEFAULT_API_URL) -> "AsyncVault":
         """Log in with *email* and *password*, returning an unlocked AsyncVault.
 
         Args:
@@ -1683,7 +1681,7 @@ class AsyncVault:
         )
 
     @classmethod
-    async def register(cls, email: str, password: str, base_url: str = DEFAULT_API_URL) -> AsyncVault:
+    async def register(cls, email: str, password: str, base_url: str = DEFAULT_API_URL) -> "AsyncVault":
         """Create a new account and return an unlocked AsyncVault.
 
         Args:
@@ -1729,7 +1727,7 @@ class AsyncVault:
         """Close the underlying async HTTP client."""
         await self._client.close()
 
-    async def __aenter__(self) -> AsyncVault:
+    async def __aenter__(self) -> "AsyncVault":
         return self
 
     async def __aexit__(self, *exc: object) -> None:

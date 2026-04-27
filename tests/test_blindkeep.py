@@ -341,3 +341,55 @@ def test_native_stub_matches_native_module():
     assert not missing, (
         f"stub declares functions not exported by native module: {missing}"
     )
+
+
+def test_native_module_exports_have_stubs():
+    """Every public function on the native `blindkeep.blindkeep` module must
+    have a matching `def name(...)` in `blindkeep/blindkeep.pyi`. Catches
+    *missing* stubs — the failure mode that motivated #182, where the outer
+    stub fell behind a growing set of PyO3 exports until consolidation."""
+    import re
+    from pathlib import Path
+
+    import blindkeep.blindkeep as native
+
+    stub_path = Path(native.__file__).parent / "blindkeep.pyi"
+    declared = set(re.findall(r"^def (\w+)\(", stub_path.read_text(), re.MULTILINE))
+
+    exported = {
+        name
+        for name in dir(native)
+        if not name.startswith("_") and callable(getattr(native, name))
+    }
+
+    missing = sorted(exported - declared)
+    assert not missing, (
+        f"native module exports functions with no stub entry: {missing}"
+    )
+
+
+def test_only_one_stub_file():
+    """The canonical stub lives at `blindkeep/blindkeep.pyi` (next to the
+    compiled .so). The historical sibling at `vault-python/blindkeep.pyi` was
+    removed in #182 because it was shadowed by the package directory and
+    drifted independently. Re-introducing it would resurrect that drift.
+
+    Only meaningful in a source-tree layout (where pytest typically runs
+    after `maturin develop`); skips in installed-wheel layouts where the
+    `.so` lives in site-packages and no source tree exists to drift."""
+    from pathlib import Path
+
+    import blindkeep.blindkeep as native
+
+    package_root = Path(native.__file__).parent.parent
+    if not (package_root / "pyproject.toml").exists():
+        pytest.skip(
+            f"not a vault-python source tree at {package_root} — "
+            f"this guard only applies to dev-time pytest runs"
+        )
+
+    stray = package_root / "blindkeep.pyi"
+    assert not stray.exists(), (
+        f"unexpected sibling stub at {stray} — keep stubs only in "
+        f"blindkeep/blindkeep.pyi (see #182)"
+    )

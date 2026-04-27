@@ -4,6 +4,11 @@ Python SDK for BlindKeep: zero-knowledge crypto primitives (Rust/PyO3) and a ful
 
 Crypto operations run in Rust at native speed. The API client supports both sync and async via httpx.
 
+## Requirements
+
+- Python 3.10 or later (CI tests against 3.10, 3.12, and 3.13)
+- A working Rust toolchain (for building from source)
+
 ## Installation
 
 ### From source (development)

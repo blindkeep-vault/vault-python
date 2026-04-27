@@ -1,10 +1,6 @@
 """TypedDict response types for the BlindKeep API client."""
 
-from __future__ import annotations
-
-from typing import Any, List, Optional
-
-from typing_extensions import TypedDict
+from typing import Any, Optional, TypedDict
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -149,7 +145,7 @@ class GrantAccessResponse(TypedDict):
     encrypted_blob: str
     nonce: list[int]
     group: Optional[GroupResponse]
-    group_items: Optional[List[ItemResponse]]
+    group_items: Optional[list[ItemResponse]]
 
 
 # ── Drops ─────────────────────────────────────────────────────────────────────
