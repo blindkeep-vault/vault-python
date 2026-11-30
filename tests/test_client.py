@@ -68,6 +68,17 @@ class TestVaultClient:
             assert len(items) == 1
             assert items[0]["id"] == "i1"
 
+    def test_list_items_personal_vault_scope(self):
+        """#284: the scope reaches the wire, so a will is authored from
+        the heir set rather than the session set."""
+        with respx.mock:
+            route = respx.get(f"{BASE}/items").mock(
+                return_value=httpx.Response(200, json=[])
+            )
+            c = VaultClient(base_url=BASE, token="t")
+            c.list_items(scope="personal-vault")
+            assert route.calls.last.request.url.params["scope"] == "personal-vault"
+
     def test_delete_item_204(self):
         with respx.mock:
             respx.delete(f"{BASE}/items/abc").mock(return_value=httpx.Response(204))

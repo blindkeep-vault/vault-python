@@ -507,9 +507,22 @@ class VaultClient(_VaultClientBase):
             body["file_blob_key"] = file_blob_key
         return self._json(self._post("/items", json=body))
 
-    def list_items(self) -> list[ItemResponse]:
-        """List all vault items for the authenticated user."""
-        return self._json(self._get("/items"))
+    def list_items(self, *, scope: str | None = None) -> list[ItemResponse]:
+        """List vault items for the authenticated user.
+
+        By default this is the *session* listing: an org-scoped session
+        sees that org's items, a personal session the untagged ones the
+        caller owns. The two are disjoint.
+
+        Pass ``scope="personal-vault"`` for the set a will's heir would
+        be handed — the caller's own items, whether untagged or tagged
+        to their personal org, excluding any shared org's. That is the
+        enumeration to wrap keys from when authoring a will: wrapping
+        from the session listing leaves the heir holding items from the
+        other shape with no key to open them (issue #284).
+        """
+        params = {"scope": scope} if scope is not None else None
+        return self._json(self._get("/items", params=params))
 
     def get_item(self, item_id: str) -> ItemResponse:
         """Get a single vault item by ID."""
@@ -1670,8 +1683,10 @@ class AsyncVaultClient(_VaultClientBase):
             body["file_blob_key"] = file_blob_key
         return self._json(await self._post("/items", json=body))
 
-    async def list_items(self) -> list[ItemResponse]:
-        return self._json(await self._get("/items"))
+    async def list_items(self, *, scope: str | None = None) -> list[ItemResponse]:
+        """See :meth:`VaultClient.list_items` for what ``scope`` means."""
+        params = {"scope": scope} if scope is not None else None
+        return self._json(await self._get("/items", params=params))
 
     async def get_item(self, item_id: str) -> ItemResponse:
         return self._json(await self._get(f"/items/{item_id}"))
