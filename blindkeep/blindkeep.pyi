@@ -226,8 +226,38 @@ def unwrap_master_key_from_encrypted(
     password-derived encryption key. Tries V1 framing first, then V0."""
     ...
 
-def decrypt_private_key_from_master(master_key: bytes, encrypted_private_key: bytes) -> bytes:
-    """Decrypt the X25519 private key using a 32-byte master key."""
+def decrypt_private_key_from_master(
+    master_key: bytes, encrypted_private_key: bytes, user_id: str
+) -> bytes:
+    """Decrypt the X25519 private key using a 32-byte master key. Accepts
+    every layout a client has stored, with AAD ``privkey:<user_id>`` or
+    ``privkey``."""
+    ...
+
+def prepare_registration(password: str) -> dict[str, bytes | str]:
+    """Key material for ``POST /auth/register``, as vault-ui writes it.
+
+    Returns ``{auth_key_hex, public_key, encrypted_private_key, client_salt,
+    encrypted_master_key, master_key, private_key}``."""
+    ...
+
+def prepare_login(password: str, client_salt: bytes) -> dict[str, bytes | str]:
+    """Derive ``{password_key, auth_key_hex}`` for ``POST /auth/login``."""
+    ...
+
+def prepare_password_change(
+    current_password: str,
+    new_password: str,
+    current_client_salt: bytes,
+    encrypted_private_key: bytes,
+    master_key: bytes,
+    user_id: str,
+) -> dict[str, bytes | str]:
+    """Key material for ``POST /auth/set-password``. The master and private
+    keys don't change.
+
+    Returns ``{current_auth_key_hex, auth_key_hex, client_salt,
+    encrypted_master_key, encrypted_private_key}``."""
     ...
 
 # ── Client operations ────────────────────────────────────────────────────

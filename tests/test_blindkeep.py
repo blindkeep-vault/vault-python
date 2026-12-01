@@ -426,3 +426,74 @@ def test_drop_key_wrap_roundtrip_in_shared_framing():
     wrapped = blindkeep.wrap_drop_key(wrapping_key, drop_key)
     assert wrapped[0] == 0x01 and wrapped[25] == 0x01
     assert blindkeep.unwrap_drop_key(wrapping_key, wrapped) == drop_key
+
+
+# ── vault.py's crypto calls resolve (#335) ──────────────────────────────
+
+
+def test_every_crypto_call_in_vault_py_resolves():
+    """vault.py calls the native module through `blindkeep as _crypto`.
+
+    A name that isn't re-exported raises AttributeError only when that path
+    runs, and the client tests mock HTTP before reaching most of them, so
+    six calls went missing unnoticed (#335). Check every one statically.
+    """
+    import pathlib
+    import re
+
+    source = (pathlib.Path(blindkeep.__file__).parent / "vault.py").read_text()
+    names = sorted(set(re.findall(r"_crypto\.([A-Za-z_][A-Za-z0-9_]*)", source)))
+    assert names, "no _crypto calls found; did the import alias change?"
+    missing = [n for n in names if not hasattr(blindkeep, n)]
+    assert not missing, f"vault.py calls names blindkeep doesn't export: {missing}"
+
+
+# ── Account keys through vault-core (#335, #339) ────────────────────────
+
+
+def test_registration_then_login_unlocks_the_same_keys():
+    reg = blindkeep.prepare_registration("python-sdk-password-1")
+    login = blindkeep.prepare_login("python-sdk-password-1", reg["client_salt"])
+    assert login["auth_key_hex"] == reg["auth_key_hex"]
+
+    master = blindkeep.unwrap_master_key_from_encrypted(
+        reg["encrypted_master_key"], login["password_key"], "user-1"
+    )
+    assert master == reg["master_key"]
+    private = blindkeep.decrypt_private_key_from_master(
+        master, reg["encrypted_private_key"], "user-1"
+    )
+    assert private == reg["private_key"]
+    assert blindkeep.x25519_pubkey_from_privkey(private) == reg["public_key"]
+
+
+def test_registration_writes_the_v1_concatenated_framing():
+    reg = blindkeep.prepare_registration("python-sdk-password-1")
+    for field in ("encrypted_master_key", "encrypted_private_key"):
+        blob = reg[field]
+        assert blob[0] == 0x01 and blob[25] == 0x01, field
+
+
+def test_password_change_keeps_master_and_private_key():
+    reg = blindkeep.prepare_registration("old-python-password")
+    change = blindkeep.prepare_password_change(
+        "old-python-password",
+        "new-python-password",
+        reg["client_salt"],
+        reg["encrypted_private_key"],
+        reg["master_key"],
+        "user-1",
+    )
+    old_login = blindkeep.prepare_login("old-python-password", reg["client_salt"])
+    assert change["current_auth_key_hex"] == old_login["auth_key_hex"]
+
+    login = blindkeep.prepare_login("new-python-password", change["client_salt"])
+    assert login["auth_key_hex"] == change["auth_key_hex"]
+    master = blindkeep.unwrap_master_key_from_encrypted(
+        change["encrypted_master_key"], login["password_key"], "user-1"
+    )
+    assert master == reg["master_key"]
+    private = blindkeep.decrypt_private_key_from_master(
+        master, change["encrypted_private_key"], "user-1"
+    )
+    assert private == reg["private_key"]

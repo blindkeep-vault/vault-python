@@ -580,6 +580,95 @@ fn decrypt_private_key_from_master<'py>(
     Ok(PyBytes::new(py, result.as_ref()))
 }
 
+// ── Account keys (registration, login, password change) ─────────────
+//
+// These go through vault-core so an account the SDK registers works in
+// every client, and the SDK can log in to accounts other clients made
+// (#335, #339).
+
+/// Key material for `POST /auth/register`, as vault-ui writes it.
+/// Returns {auth_key_hex, public_key, encrypted_private_key, client_salt,
+/// encrypted_master_key, master_key, private_key}.
+#[pyfunction]
+fn prepare_registration(py: Python<'_>, password: &str) -> PyResult<Py<PyDict>> {
+    let reg = vault_core::client::prepare_registration(password).map_err(client_err)?;
+    let private_key = vault_core::client::decrypt_private_key_from_master(
+        &reg.master_key,
+        &reg.encrypted_private_key,
+        "",
+    )
+    .map_err(client_err)?;
+    let dict = PyDict::new(py);
+    dict.set_item("auth_key_hex", &reg.auth_key_hex)?;
+    dict.set_item("public_key", PyBytes::new(py, &reg.public_key))?;
+    dict.set_item(
+        "encrypted_private_key",
+        PyBytes::new(py, &reg.encrypted_private_key),
+    )?;
+    dict.set_item("client_salt", PyBytes::new(py, &reg.client_salt))?;
+    dict.set_item(
+        "encrypted_master_key",
+        PyBytes::new(py, &reg.encrypted_master_key),
+    )?;
+    dict.set_item("master_key", PyBytes::new(py, reg.master_key.as_bytes()))?;
+    dict.set_item("private_key", PyBytes::new(py, private_key.as_ref()))?;
+    Ok(dict.into())
+}
+
+/// Derive the password key and auth key for `POST /auth/login`.
+/// Returns {password_key, auth_key_hex}. Unwrap the account master key
+/// from the profile with `unwrap_master_key_from_encrypted`.
+#[pyfunction]
+fn prepare_login(py: Python<'_>, password: &str, client_salt: &[u8]) -> PyResult<Py<PyDict>> {
+    let login = vault_core::client::prepare_login(password, client_salt).map_err(client_err)?;
+    let dict = PyDict::new(py);
+    dict.set_item(
+        "password_key",
+        PyBytes::new(py, login.master_key.as_bytes()),
+    )?;
+    dict.set_item("auth_key_hex", &login.auth_key_hex)?;
+    Ok(dict.into())
+}
+
+/// Key material for `POST /auth/set-password`. The master key and private
+/// key don't change. Returns {current_auth_key_hex, auth_key_hex,
+/// client_salt, encrypted_master_key, encrypted_private_key}.
+#[pyfunction]
+fn prepare_password_change(
+    py: Python<'_>,
+    current_password: &str,
+    new_password: &str,
+    current_client_salt: &[u8],
+    encrypted_private_key: &[u8],
+    master_key: &[u8],
+    user_id: &str,
+) -> PyResult<Py<PyDict>> {
+    let mk = to_key32(master_key, "master_key")?;
+    let master = vault_core::crypto::MasterKey::from_bytes(*mk);
+    let p = vault_core::client::prepare_password_change(
+        current_password,
+        new_password,
+        current_client_salt,
+        encrypted_private_key,
+        &master,
+        user_id,
+    )
+    .map_err(client_err)?;
+    let dict = PyDict::new(py);
+    dict.set_item("current_auth_key_hex", &p.current_auth_key_hex)?;
+    dict.set_item("auth_key_hex", &p.new_auth_key_hex)?;
+    dict.set_item("client_salt", PyBytes::new(py, &p.new_client_salt))?;
+    dict.set_item(
+        "encrypted_master_key",
+        PyBytes::new(py, &p.new_encrypted_master_key),
+    )?;
+    dict.set_item(
+        "encrypted_private_key",
+        PyBytes::new(py, &p.new_encrypted_private_key),
+    )?;
+    Ok(dict.into())
+}
+
 // ── Claim Token Encryption (AES-256-GCM) ──────────────────────────────
 
 #[pyfunction]
@@ -908,6 +997,9 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Unlock / Key management
     m.add_function(wrap_pyfunction!(unwrap_master_key_from_encrypted, m)?)?;
     m.add_function(wrap_pyfunction!(decrypt_private_key_from_master, m)?)?;
+    m.add_function(wrap_pyfunction!(prepare_registration, m)?)?;
+    m.add_function(wrap_pyfunction!(prepare_login, m)?)?;
+    m.add_function(wrap_pyfunction!(prepare_password_change, m)?)?;
     // Client
     m.add_function(wrap_pyfunction!(decrypt_blob, m)?)?;
     m.add_function(wrap_pyfunction!(decrypt_inline_envelope, m)?)?;

@@ -28,7 +28,6 @@ import base64
 import json
 import logging
 import os
-import secrets
 from pathlib import Path
 from typing import Any
 
@@ -102,12 +101,12 @@ class Vault:
         params = client.client_params(email)
         salt = bytes(params["client_salt"])
 
-        # 2. Derive password key and auth subkey
-        password_key = _crypto.derive_key(password, salt)
-        auth_key = _crypto.derive_subkey(password_key, "auth")
+        # 2. Derive password key and auth key (vault-core, as every client)
+        login = _crypto.prepare_login(password, salt)
+        password_key = login["password_key"]
 
         # 3. Authenticate
-        auth = client.login(email, auth_key.hex())
+        auth = client.login(email, login["auth_key_hex"])
         user_id = auth["user_id"]
 
         # 4. Fetch profile to get encrypted master key and keypair
@@ -157,37 +156,28 @@ class Vault:
         """
         client = VaultClient(base_url=base_url)
 
-        salt = secrets.token_bytes(16)
-        master_key = _crypto.derive_key(password, salt)
-        auth_key = _crypto.derive_subkey(master_key, "auth")
-        enc_subkey = _crypto.derive_subkey(master_key, "vault-enc")
-
-        keypair = _crypto.generate_keypair()
-        enc_priv = _crypto.encrypt_v1(enc_subkey, keypair["private_key"], b"privkey")
-        # Master key: use V0 (no AAD) since user_id is not yet known at registration.
-        # The login path's unwrap_master_key_from_encrypted handles V0 via fallback.
-        enc_master = _crypto.encrypt(enc_subkey, master_key)
+        # vault-core writes the same key material as vault-ui, so the
+        # account unlocks in every client.
+        reg = _crypto.prepare_registration(password)
 
         auth = client.register(
             email=email,
-            auth_key=auth_key.hex(),
-            public_key=list(keypair["public_key"]),
-            # nonce || ciphertext format (matches vault-core convention)
-            encrypted_private_key=list(enc_priv["nonce"] + enc_priv["ciphertext"]),
-            client_salt=list(salt),
-            encrypted_master_key=list(enc_master["nonce"] + enc_master["ciphertext"]),
+            auth_key=reg["auth_key_hex"],
+            public_key=list(reg["public_key"]),
+            encrypted_private_key=list(reg["encrypted_private_key"]),
+            client_salt=list(reg["client_salt"]),
+            encrypted_master_key=list(reg["encrypted_master_key"]),
         )
 
-        enc_key = _crypto.derive_subkey(master_key, "vault-enc")
-
+        master_key = reg["master_key"]
         return cls(
             client,
             user_id=auth["user_id"],
             email=email,
             master_key=master_key,
-            enc_key=enc_key,
-            private_key=keypair["private_key"],
-            public_key=keypair["public_key"],
+            enc_key=_crypto.derive_subkey(master_key, "vault-enc"),
+            private_key=reg["private_key"],
+            public_key=reg["public_key"],
         )
 
     @classmethod
@@ -1384,32 +1374,25 @@ class Vault:
             VaultAPIError: If the current password is incorrect.
         """
         profile = self._client.me()
-        salt = bytes(profile["client_salt"])
 
-        current_key = _crypto.derive_key(current_password, salt)
-        current_auth = _crypto.derive_subkey(current_key, "auth")
-
-        new_salt = secrets.token_bytes(16)
-        new_key = _crypto.derive_key(new_password, new_salt)
-        new_auth = _crypto.derive_subkey(new_key, "auth")
-        new_enc = _crypto.derive_subkey(new_key, "vault-enc")
-
-        enc_mk = _crypto.encrypt_v1(new_enc, self._master_key, f"master:{self.user_id}".encode())
-        encrypted_master_key = b"\x01" + enc_mk["nonce"] + enc_mk["ciphertext"]
-
-        if self._private_key:
-            enc_pk = _crypto.encrypt_v1(new_enc, self._private_key, b"privkey")
-            encrypted_private_key = enc_pk["nonce"] + enc_pk["ciphertext"]
-        else:
-            encrypted_private_key = bytes(profile["encrypted_private_key"])
+        # vault-core keeps the master and private keys and moves only the
+        # master key's wrap to the new passphrase, as vault-ui does.
+        change = _crypto.prepare_password_change(
+            current_password,
+            new_password,
+            bytes(profile["client_salt"]),
+            bytes(profile["encrypted_private_key"]),
+            self._master_key,
+            self.user_id,
+        )
 
         self._client.set_password(
-            auth_key=new_auth.hex(),
+            auth_key=change["auth_key_hex"],
             public_key=list(bytes(profile["public_key"])),
-            encrypted_private_key=list(encrypted_private_key),
-            client_salt=list(new_salt),
-            current_auth_key=current_auth.hex(),
-            encrypted_master_key=list(encrypted_master_key),
+            encrypted_private_key=list(change["encrypted_private_key"]),
+            client_salt=list(change["client_salt"]),
+            current_auth_key=change["current_auth_key_hex"],
+            encrypted_master_key=list(change["encrypted_master_key"]),
         )
 
     def setup_recovery(self) -> str:
@@ -1657,10 +1640,10 @@ class AsyncVault:
 
         params = await client.client_params(email)
         salt = bytes(params["client_salt"])
-        password_key = _crypto.derive_key(password, salt)
-        auth_key = _crypto.derive_subkey(password_key, "auth")
+        login = _crypto.prepare_login(password, salt)
+        password_key = login["password_key"]
 
-        auth = await client.login(email, auth_key.hex())
+        auth = await client.login(email, login["auth_key_hex"])
         user_id = auth["user_id"]
 
         profile = await client.me()
@@ -1696,29 +1679,21 @@ class AsyncVault:
         from blindkeep.client import AsyncVaultClient
         client = AsyncVaultClient(base_url=base_url)
 
-        salt = secrets.token_bytes(16)
-        master_key = _crypto.derive_key(password, salt)
-        auth_key = _crypto.derive_subkey(master_key, "auth")
-        enc_subkey = _crypto.derive_subkey(master_key, "vault-enc")
-
-        keypair = _crypto.generate_keypair()
-        enc_priv = _crypto.encrypt_v1(enc_subkey, keypair["private_key"], b"privkey")
-        # Master key: use V0 (no AAD) since user_id is not yet known at registration.
-        enc_master = _crypto.encrypt(enc_subkey, master_key)
+        reg = _crypto.prepare_registration(password)
 
         auth = await client.register(
-            email=email, auth_key=auth_key.hex(),
-            public_key=list(keypair["public_key"]),
-            encrypted_private_key=list(enc_priv["nonce"] + enc_priv["ciphertext"]),
-            client_salt=list(salt),
-            encrypted_master_key=list(enc_master["nonce"] + enc_master["ciphertext"]),
+            email=email, auth_key=reg["auth_key_hex"],
+            public_key=list(reg["public_key"]),
+            encrypted_private_key=list(reg["encrypted_private_key"]),
+            client_salt=list(reg["client_salt"]),
+            encrypted_master_key=list(reg["encrypted_master_key"]),
         )
-        enc_key = _crypto.derive_subkey(master_key, "vault-enc")
 
+        master_key = reg["master_key"]
         return cls(
             client, user_id=auth["user_id"], email=email,
-            master_key=master_key, enc_key=enc_key,
-            private_key=keypair["private_key"], public_key=keypair["public_key"],
+            master_key=master_key, enc_key=_crypto.derive_subkey(master_key, "vault-enc"),
+            private_key=reg["private_key"], public_key=reg["public_key"],
         )
 
     async def close(self) -> None:
