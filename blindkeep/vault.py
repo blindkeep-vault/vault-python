@@ -123,7 +123,7 @@ class Vault:
         enc_key = _crypto.derive_subkey(master_key, "vault-enc")
 
         # 7. Decrypt private key
-        private_key = _decrypt_private_key(master_key, encrypted_private_key)
+        private_key = _decrypt_private_key(master_key, encrypted_private_key, user_id)
 
         return cls(
             client,
@@ -1670,7 +1670,7 @@ class AsyncVault:
 
         master_key = _unwrap_master_key(password_key, encrypted_master_key, user_id)
         enc_key = _crypto.derive_subkey(master_key, "vault-enc")
-        private_key = _decrypt_private_key(master_key, encrypted_private_key)
+        private_key = _decrypt_private_key(master_key, encrypted_private_key, user_id)
 
         return cls(
             client, user_id=user_id, email=email,
@@ -1948,11 +1948,15 @@ def _unwrap_symmetric(wrapping_key: bytes, wrapped: bytes) -> bytes:
     return _crypto.decrypt(wrapping_key, ciphertext, nonce)
 
 
-def _decrypt_private_key(master_key: bytes, encrypted_private_key: bytes) -> bytes:
+def _decrypt_private_key(
+    master_key: bytes, encrypted_private_key: bytes, user_id: str
+) -> bytes:
     """Decrypt the user's X25519 private key via vault-core."""
     if not encrypted_private_key:
         return b""
-    return _crypto.decrypt_private_key_from_master(master_key, bytes(encrypted_private_key))
+    return _crypto.decrypt_private_key_from_master(
+        master_key, bytes(encrypted_private_key), user_id
+    )
 
 
 def _decrypt_blob(blob_data: bytes, item_key: bytes, user_id: str) -> bytes:

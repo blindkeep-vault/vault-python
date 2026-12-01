@@ -217,14 +217,8 @@ fn wrap_key_for_grant(
         vault_core::crypto::wrap_key_for_grant(&ik, &pk).map_err(crypto_err)?;
 
     let dict = PyDict::new(py);
-    dict.set_item(
-        "grant_wrapped_key",
-        PyBytes::new(py, &grant_wrapped_key),
-    )?;
-    dict.set_item(
-        "ephemeral_pubkey",
-        PyBytes::new(py, &ephemeral_pubkey),
-    )?;
+    dict.set_item("grant_wrapped_key", PyBytes::new(py, &grant_wrapped_key))?;
+    dict.set_item("ephemeral_pubkey", PyBytes::new(py, &ephemeral_pubkey))?;
     Ok(dict.into())
 }
 
@@ -573,12 +567,16 @@ fn decrypt_private_key_from_master<'py>(
     py: Python<'py>,
     master_key: &[u8],
     encrypted_private_key: &[u8],
+    user_id: &str,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let mk = to_key32(master_key, "master_key")?;
     let master = vault_core::crypto::MasterKey::from_bytes(*mk);
-    let result =
-        vault_core::client::decrypt_private_key_from_master(&master, encrypted_private_key)
-            .map_err(client_err)?;
+    let result = vault_core::client::decrypt_private_key_from_master(
+        &master,
+        encrypted_private_key,
+        user_id,
+    )
+    .map_err(client_err)?;
     Ok(PyBytes::new(py, result.as_ref()))
 }
 
@@ -671,10 +669,7 @@ fn prepare_link_grant(
     dict.set_item("nonce", PyBytes::new(py, &lg.nonce))?;
     dict.set_item("link_secret", PyBytes::new(py, &*lg.link_secret))?;
     dict.set_item("claim_key", PyBytes::new(py, &*lg.claim_key))?;
-    dict.set_item(
-        "claim_ciphertext",
-        PyBytes::new(py, &lg.claim_ciphertext),
-    )?;
+    dict.set_item("claim_ciphertext", PyBytes::new(py, &lg.claim_ciphertext))?;
     dict.set_item("claim_token_hash", lg.claim_token_hash)?;
     match lg.file_wrapped_key {
         Some(ref fwk) => dict.set_item("file_wrapped_key", PyBytes::new(py, fwk))?,
@@ -826,10 +821,7 @@ fn prepare_will_payload(
         "encrypted_will_key",
         PyBytes::new(py, &p.encrypted_will_key),
     )?;
-    dict.set_item(
-        "ephemeral_pubkey",
-        PyBytes::new(py, &p.ephemeral_pubkey),
-    )?;
+    dict.set_item("ephemeral_pubkey", PyBytes::new(py, &p.ephemeral_pubkey))?;
     Ok(dict.into())
 }
 
