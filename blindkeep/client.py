@@ -796,7 +796,7 @@ class VaultClient(_VaultClientBase):
         self,
         s3_key: str,
         size_bytes: int,
-        nonce: list[int],
+        nonce: list[int] | None = None,
         wrapped_drop_key: list[int] | None = None,
         lookup_key: str | None = None,
         drop_key_version: int = 2,
@@ -809,16 +809,17 @@ class VaultClient(_VaultClientBase):
         Args:
             s3_key: S3 object key from the upload URL.
             size_bytes: Uploaded blob size in bytes.
-            nonce: Encryption nonce.
+            nonce: Deprecated and ignored. The blob carries its own nonce,
+                and the server no longer reads this field (#249).
             wrapped_drop_key: Optional wrapped drop key.
             lookup_key: Optional BIP39-derived lookup key for word-based retrieval.
             drop_key_version: Key derivation version (default 2).
             drop_group_id: Optional group ID to link multiple drops.
         """
+        del nonce  # kept for callers that still pass it (#249)
         body: dict[str, Any] = {
             "s3_key": s3_key,
             "size_bytes": size_bytes,
-            "nonce": nonce,
             "drop_key_version": drop_key_version,
         }
         if wrapped_drop_key is not None:
@@ -1829,14 +1830,15 @@ class AsyncVaultClient(_VaultClientBase):
         self,
         s3_key: str,
         size_bytes: int,
-        nonce: list[int],
+        nonce: list[int] | None = None,
         wrapped_drop_key: list[int] | None = None,
         lookup_key: str | None = None,
         drop_key_version: int = 2,
         drop_group_id: str | None = None,
     ) -> DropCreateResponse:
+        del nonce  # kept for callers that still pass it (#249)
         body: dict[str, Any] = {
-            "s3_key": s3_key, "size_bytes": size_bytes, "nonce": nonce, "drop_key_version": drop_key_version,
+            "s3_key": s3_key, "size_bytes": size_bytes, "drop_key_version": drop_key_version,
         }
         if wrapped_drop_key is not None:
             body["wrapped_drop_key"] = wrapped_drop_key

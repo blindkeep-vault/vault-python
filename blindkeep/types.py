@@ -155,14 +155,12 @@ class DropCreateResponse(TypedDict):
 
     id: str
     expires_at: str
-    nonce: list[int]
 
 
 class DropResponse(TypedDict):
     """An anonymous encrypted drop."""
 
     id: str
-    nonce: list[int]
     expires_at: str
     size_bytes: int
     claimed: bool

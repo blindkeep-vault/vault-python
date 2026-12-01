@@ -128,7 +128,7 @@ class TestVaultClient:
             respx.put("https://s3/presigned").mock(return_value=httpx.Response(200))
             respx.post(f"{BASE}/drops").mock(
                 return_value=httpx.Response(201, json={
-                    "id": "drop-1", "expires_at": "2026-01-01T01:00:00Z", "nonce": [0] * 24,
+                    "id": "drop-1", "expires_at": "2026-01-01T01:00:00Z",
                 })
             )
             c = VaultClient(base_url=BASE)
@@ -137,9 +137,14 @@ class TestVaultClient:
             drop = c.create_drop(
                 s3_key=url_resp["s3_key"],
                 size_bytes=1024,
-                nonce=[0] * 24,
             )
             assert drop["id"] == "drop-1"
+            # The blob carries its own nonce; the request sends none (#249).
+            sent = json.loads(respx.calls.last.request.content)
+            assert "nonce" not in sent
+            # Callers that still pass one keep working; it isn't sent.
+            c.create_drop(s3_key="drops/abc", size_bytes=1024, nonce=[0] * 24)
+            assert "nonce" not in json.loads(respx.calls.last.request.content)
 
     def test_notarization_list(self):
         with respx.mock:
