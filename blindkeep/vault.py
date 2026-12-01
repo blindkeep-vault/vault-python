@@ -434,6 +434,11 @@ class Vault:
             VaultError: If *label* is not found or is not a file item.
         """
         item_id, blob = self._find_item(label)
+        if _DROP_DATA in blob:
+            # A claimed drop or inbox item carries the file itself (#331).
+            if output:
+                Path(output).write_bytes(blob[_DROP_DATA])
+            return blob["filename"], blob[_DROP_DATA]
         if not blob.get("filename"):
             raise VaultError(f"'{label}' is not a file item")
 
@@ -1480,6 +1485,12 @@ class Vault:
             if len(item_key_bytes) != 32:
                 continue
 
+            if _is_drop_item(item):
+                blob_dict = self._open_drop_item(item, item_key_bytes)
+                if blob_dict is not None:
+                    result.append((item["id"], blob_dict))
+                continue
+
             # Try inline envelope first (for file items), then fetch blob
             has_file_blob = bool(item.get("file_blob_key"))
             encrypted_blob = item.get("encrypted_blob", "")
@@ -1568,6 +1579,22 @@ class Vault:
         nonce = bytes(item["nonce"])
         wrap_aad = f"wrap:{self.user_id}".encode()
         return _crypto.decrypt_auto(self._enc_key, wrapped_key, nonce, wrap_aad)
+
+    def _open_drop_item(self, item: dict[str, Any], item_key: bytes) -> dict[str, Any] | None:
+        """Open a claimed drop or inbox item, or return None (#331)."""
+        listed = item.get("encrypted_blob") or ""
+        if listed:
+            try:
+                blob = base64.b64decode(listed)
+            except ValueError:
+                return None
+        else:
+            try:
+                raw = self._client.get_item_blob(item["id"])
+            except VaultAPIError:
+                return None
+            blob = base64.b64decode(raw) if _looks_base64(raw) else raw
+        return _drop_item_blob(item["id"], item_key, blob)
 
     def _try_decrypt_blob(self, item_id: str, item_key: bytes) -> dict[str, Any] | None:
         """Download and decrypt an item blob, returning parsed JSON or None."""
@@ -1858,6 +1885,11 @@ class AsyncVault:
                 continue
             if len(item_key) != 32:
                 continue
+            if _is_drop_item(item):
+                blob_dict = await self._open_drop_item(item, item_key)
+                if blob_dict is not None:
+                    result.append((item["id"], blob_dict))
+                continue
             has_file_blob = bool(item.get("file_blob_key"))
             encrypted_blob = item.get("encrypted_blob", "")
             if has_file_blob and encrypted_blob:
@@ -1887,6 +1919,21 @@ class AsyncVault:
             if name == name_or_id or group_id == name_or_id:
                 return group_id
         raise VaultError(f"Group '{name_or_id}' not found")
+
+    async def _open_drop_item(self, item: dict[str, Any], item_key: bytes) -> dict[str, Any] | None:
+        listed = item.get("encrypted_blob") or ""
+        if listed:
+            try:
+                blob = base64.b64decode(listed)
+            except ValueError:
+                return None
+        else:
+            try:
+                raw = await self._client.get_item_blob(item["id"])
+            except VaultAPIError:
+                return None
+            blob = base64.b64decode(raw) if _looks_base64(raw) else raw
+        return _drop_item_blob(item["id"], item_key, blob)
 
     async def _try_decrypt_blob(self, item_id: str, item_key: bytes) -> dict[str, Any] | None:
         try:
@@ -1945,6 +1992,32 @@ def _try_decrypt_inline(encrypted_blob_b64: str, item_key: bytes, user_id: str) 
     if result is None:
         return None
     return dict(result)
+
+
+# Key under which an opened drop item keeps its file bytes.
+_DROP_DATA = "_drop_data"
+
+
+def _is_drop_item(item: dict[str, Any]) -> bool:
+    """A claimed drop or inbox submission, still in the drop format (#331)."""
+    return item.get("source") in ("drop", "inbox")
+
+
+def _drop_item_blob(item_id: str, item_key: bytes, blob: bytes) -> dict[str, Any] | None:
+    """Open a drop-format item into the dict shape ``ls`` and ``get_file`` read."""
+    try:
+        opened = _crypto.decrypt_drop_item(item_key, blob, item_id)
+    except ValueError:
+        return None
+    data = bytes(opened["data"])
+    return {
+        "name": opened["name"],
+        "item_type": "document",
+        "filename": opened["name"],
+        "mime_type": opened["mime_type"] or None,
+        "file_size": len(data),
+        _DROP_DATA: data,
+    }
 
 
 def _looks_base64(data: bytes) -> bool:

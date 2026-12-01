@@ -9,6 +9,7 @@ from blindkeep.blindkeep import (  # type: ignore[import]
     decrypt_auto,
     decrypt_blob,
     decrypt_drop_blob,
+    decrypt_drop_item,
     decrypt_inline_envelope,
     decrypt_link_grant,
     decrypt_private_key,
@@ -99,6 +100,7 @@ __all__ = [
     "unwrap_drop_key",
     "encrypt_drop_blob",
     "decrypt_drop_blob",
+    "decrypt_drop_item",
     # Account keys
     "prepare_registration",
     "prepare_login",

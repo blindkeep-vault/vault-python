@@ -187,6 +187,14 @@ def decrypt_drop_blob(drop_key: bytes, blob: bytes) -> bytes:
     """Decrypt and unpad a drop blob written by any client."""
     ...
 
+def decrypt_drop_item(item_key: bytes, blob: bytes, fallback_id: str) -> dict[str, bytes | str]:
+    """Open a claimed drop or inbox item.
+
+    Returns ``{"name": str, "mime_type": str, "data": bytes}``; ``mime_type``
+    is empty when the sender gave none.
+    """
+    ...
+
 # ── Will / Recovery ──────────────────────────────────────────────────────
 
 def derive_will_wrapping_key(mnemonic: str, version: int) -> bytes:

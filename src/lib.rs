@@ -447,6 +447,26 @@ fn decrypt_drop_blob<'py>(
     Ok(PyBytes::new(py, &plain))
 }
 
+/// Open a claimed drop or inbox item (#331). Returns
+/// `{"name": str, "mime_type": str, "data": bytes}`; `mime_type` is empty
+/// when the sender gave none.
+#[pyfunction]
+fn decrypt_drop_item(
+    py: Python<'_>,
+    item_key: &[u8],
+    blob: &[u8],
+    fallback_id: &str,
+) -> PyResult<Py<PyDict>> {
+    let (name, mime_type, data) =
+        vault_core::bindings::decrypt_drop_item_impl(item_key, blob, fallback_id)
+            .map_err(PyValueError::new_err)?;
+    let dict = PyDict::new(py);
+    dict.set_item("name", name)?;
+    dict.set_item("mime_type", mime_type)?;
+    dict.set_item("data", PyBytes::new(py, &data))?;
+    Ok(dict.into())
+}
+
 // ── Will / Recovery ─────────────────────────────────────────────────────
 
 #[pyfunction]
@@ -986,6 +1006,7 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(unwrap_drop_key, m)?)?;
     m.add_function(wrap_pyfunction!(encrypt_drop_blob, m)?)?;
     m.add_function(wrap_pyfunction!(decrypt_drop_blob, m)?)?;
+    m.add_function(wrap_pyfunction!(decrypt_drop_item, m)?)?;
     // Will / Recovery
     m.add_function(wrap_pyfunction!(derive_will_wrapping_key, m)?)?;
     m.add_function(wrap_pyfunction!(derive_will_lookup_key, m)?)?;
