@@ -393,3 +393,36 @@ def test_only_one_stub_file():
         f"unexpected sibling stub at {stray} — keep stubs only in "
         f"blindkeep/blindkeep.pyi (see #182)"
     )
+
+
+# ── Drops (#266) ─────────────────────────────────────────────────────────
+
+
+def test_drop_blob_roundtrip_in_shared_framing():
+    key = blindkeep.generate_random_key()
+    blob = blindkeep.encrypt_drop_blob(key, b"envelope bytes")
+    # 0x01 || nonce(24) || 0x01 || ciphertext: the framing vault-ui reads.
+    assert blob[0] == 0x01 and blob[25] == 0x01
+    assert blindkeep.decrypt_drop_blob(key, blob) == b"envelope bytes"
+
+
+def test_decrypt_drop_blob_reads_pre_266_sdk_blob():
+    # What Vault.drop_file_anonymous wrote before #266.
+    key = blindkeep.generate_random_key()
+    enc = blindkeep.encrypt_v1(key, blindkeep.pad_plaintext(b"old sdk drop"), b"drop-blob")
+    blob = bytes(enc["nonce"]) + bytes(enc["ciphertext"])
+    assert blindkeep.decrypt_drop_blob(key, blob) == b"old sdk drop"
+
+
+def test_decrypt_drop_blob_wrong_key_fails():
+    blob = blindkeep.encrypt_drop_blob(blindkeep.generate_random_key(), b"secret")
+    with pytest.raises(ValueError, match="decryption failed"):
+        blindkeep.decrypt_drop_blob(blindkeep.generate_random_key(), blob)
+
+
+def test_drop_key_wrap_roundtrip_in_shared_framing():
+    wrapping_key = blindkeep.generate_random_key()
+    drop_key = blindkeep.generate_random_key()
+    wrapped = blindkeep.wrap_drop_key(wrapping_key, drop_key)
+    assert wrapped[0] == 0x01 and wrapped[25] == 0x01
+    assert blindkeep.unwrap_drop_key(wrapping_key, wrapped) == drop_key

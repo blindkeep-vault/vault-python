@@ -771,10 +771,9 @@ class Vault:
             filename = filename or "drop"
 
         envelope = _build_envelope(filename, file_data)
-        padded = _pad_plaintext(envelope)
         drop_key = _crypto.generate_random_key()
-        encrypted = _crypto.encrypt_v1(drop_key, padded, b"drop-blob")
-        blob = encrypted["nonce"] + encrypted["ciphertext"]
+        # vault-core pads and frames the blob the way every client reads it (#266).
+        blob = _crypto.encrypt_drop_blob(drop_key, envelope)
 
         mnemonic = _generate_mnemonic()
         lookup_key = _derive_drop_lookup_key(mnemonic)
@@ -787,7 +786,8 @@ class Vault:
         drop = client.create_drop(
             s3_key=url_resp["s3_key"],
             size_bytes=len(blob),
-            nonce=list(encrypted["nonce"]),
+            # The blob carries its own nonce at [1:25]; the server still requires the field (#249).
+            nonce=list(blob[1:25]),
             wrapped_drop_key=list(wrapped_drop_key),
             lookup_key=lookup_key,
             drop_key_version=2,
@@ -836,10 +836,8 @@ class Vault:
         drop_key = _unwrap_drop_key(wrapping_key, wrapped_bytes)
 
         blob = client.get_drop_blob(drop["id"])
-        nonce = blob[:24]
-        ciphertext = blob[24:]
-        padded = _crypto.decrypt(drop_key, ciphertext, nonce)
-        plain = _unpad(padded)
+        # Reads drops from every client, and older SDK versions (#266).
+        plain = _crypto.decrypt_drop_blob(drop_key, blob)
         filename, file_data = _parse_envelope(plain)
         return filename, file_data
 

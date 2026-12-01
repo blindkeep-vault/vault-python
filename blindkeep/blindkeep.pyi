@@ -172,11 +172,19 @@ def derive_drop_wrapping_key(mnemonic: str, version: int) -> bytes:
     ...
 
 def wrap_drop_key(wrapping_key: bytes, drop_key: bytes) -> bytes:
-    """Wrap a drop encryption key. Returns ``nonce || ciphertext``."""
+    """Wrap a drop encryption key in the drop framing every client reads."""
     ...
 
 def unwrap_drop_key(wrapping_key: bytes, wrapped: bytes) -> bytes:
-    """Unwrap a drop encryption key."""
+    """Unwrap a drop encryption key. Also reads the pre-#266 framing."""
+    ...
+
+def encrypt_drop_blob(drop_key: bytes, payload: bytes) -> bytes:
+    """Encrypt a drop payload into the drop blob every client reads. Pads internally."""
+    ...
+
+def decrypt_drop_blob(drop_key: bytes, blob: bytes) -> bytes:
+    """Decrypt and unpad a drop blob written by any client."""
     ...
 
 # ── Will / Recovery ──────────────────────────────────────────────────────

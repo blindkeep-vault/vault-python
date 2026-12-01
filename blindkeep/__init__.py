@@ -2,10 +2,12 @@
 
 # Re-export native Rust crypto functions
 from blindkeep.blindkeep import (  # type: ignore[import]
+    build_envelope,
     canonical_json_bytes,
     check_policy,
     decrypt,
     decrypt_auto,
+    decrypt_drop_blob,
     decrypt_link_grant,
     decrypt_private_key,
     derive_api_key_keys,
@@ -15,6 +17,7 @@ from blindkeep.blindkeep import (  # type: ignore[import]
     derive_key_legacy,
     derive_subkey,
     derive_subkey_salted,
+    encrypt_drop_blob,
     encrypt_v1,
     generate_bip39_mnemonic,
     generate_keypair,
@@ -24,6 +27,7 @@ from blindkeep.blindkeep import (  # type: ignore[import]
     pad_plaintext,
     parse_api_key,
     parse_drop_input,
+    parse_envelope_native,
     parse_grant_url,
     prepare_link_grant,
     prepare_will_payload,
@@ -85,6 +89,8 @@ __all__ = [
     "derive_drop_wrapping_key",
     "wrap_drop_key",
     "unwrap_drop_key",
+    "encrypt_drop_blob",
+    "decrypt_drop_blob",
     # API key helpers
     "parse_api_key",
     "derive_api_key_keys",

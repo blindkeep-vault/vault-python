@@ -427,6 +427,32 @@ fn unwrap_drop_key<'py>(
     Ok(PyBytes::new(py, &*key))
 }
 
+/// Encrypt a drop payload into the drop blob every client reads (#266).
+/// Pads internally, so pass the plain envelope.
+#[pyfunction]
+fn encrypt_drop_blob<'py>(
+    py: Python<'py>,
+    drop_key: &[u8],
+    payload: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let dk = to_key32(drop_key, "drop_key")?;
+    let blob = vault_core::drops::encrypt_drop_blob(&dk, payload).map_err(crypto_err)?;
+    Ok(PyBytes::new(py, &blob))
+}
+
+/// Decrypt and unpad a drop blob written by any client (#266).
+#[pyfunction]
+fn decrypt_drop_blob<'py>(
+    py: Python<'py>,
+    drop_key: &[u8],
+    blob: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let dk = to_key32(drop_key, "drop_key")?;
+    let plain = vault_core::drops::decrypt_drop_blob(&dk, blob)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(PyBytes::new(py, &plain))
+}
+
 // ── Will / Recovery ─────────────────────────────────────────────────────
 
 #[pyfunction]
@@ -877,6 +903,8 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(derive_drop_wrapping_key, m)?)?;
     m.add_function(wrap_pyfunction!(wrap_drop_key, m)?)?;
     m.add_function(wrap_pyfunction!(unwrap_drop_key, m)?)?;
+    m.add_function(wrap_pyfunction!(encrypt_drop_blob, m)?)?;
+    m.add_function(wrap_pyfunction!(decrypt_drop_blob, m)?)?;
     // Will / Recovery
     m.add_function(wrap_pyfunction!(derive_will_wrapping_key, m)?)?;
     m.add_function(wrap_pyfunction!(derive_will_lookup_key, m)?)?;
