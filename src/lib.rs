@@ -256,7 +256,13 @@ fn decrypt_private_key<'py>(
 fn check_policy(policy_json: &str, view_count: i32, operation: &str) -> PyResult<bool> {
     let policy: vault_core::Policy =
         serde_json::from_str(policy_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
-    Ok(policy.is_access_allowed(chrono::Utc::now(), view_count, None, operation, None))
+    Ok(policy.is_access_allowed(
+        time::OffsetDateTime::now_utc(),
+        view_count,
+        None,
+        operation,
+        None,
+    ))
 }
 
 #[pyfunction]
