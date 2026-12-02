@@ -556,10 +556,46 @@ fn decrypt_inline_envelope(
             dict.set_item("filename", blob.filename.as_deref().unwrap_or(""))?;
             dict.set_item("mime_type", blob.mime_type.as_deref().unwrap_or(""))?;
             dict.set_item("file_size", blob.file_size.map(|s| s as i64).unwrap_or(-1))?;
+            // A file item's key for its file blob (#361). Absent on secrets.
+            dict.set_item(
+                "file_wrapped_key",
+                blob.file_wrapped_key
+                    .as_deref()
+                    .map(|b| PyBytes::new(py, b)),
+            )?;
+            dict.set_item(
+                "file_nonce",
+                blob.file_nonce.as_deref().map(|b| PyBytes::new(py, b)),
+            )?;
             Ok(Some(dict.into()))
         }
         None => Ok(None),
     }
+}
+
+/// Encrypt a file item in the format every client reads (#361): the file
+/// blob for S3, and the metadata envelope with its wrapped key for
+/// `POST /items`. The same function vault-cli's `file put` calls.
+#[pyfunction]
+fn prepare_file_item(
+    py: Python<'_>,
+    master_key: &[u8],
+    user_id: &str,
+    label: &str,
+    filename: &str,
+    mime_type: &str,
+    file_data: &[u8],
+) -> PyResult<Py<PyDict>> {
+    let mk = vault_core::crypto::MasterKey::from_bytes(*to_key32(master_key, "master_key")?);
+    let prepared =
+        vault_core::client::prepare_file_item(&mk, user_id, label, filename, mime_type, file_data)
+            .map_err(client_err)?;
+    let dict = PyDict::new(py);
+    dict.set_item("envelope_b64", prepared.envelope_b64)?;
+    dict.set_item("wrapped_key", PyBytes::new(py, &prepared.wrapped_key))?;
+    dict.set_item("nonce", PyBytes::new(py, &prepared.nonce))?;
+    dict.set_item("encrypted_file", PyBytes::new(py, &prepared.encrypted_file))?;
+    Ok(dict.into())
 }
 
 // ── Unlock / Key management ─────────────────────────────────────────────
@@ -1023,6 +1059,7 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(prepare_password_change, m)?)?;
     // Client
     m.add_function(wrap_pyfunction!(decrypt_blob, m)?)?;
+    m.add_function(wrap_pyfunction!(prepare_file_item, m)?)?;
     m.add_function(wrap_pyfunction!(decrypt_inline_envelope, m)?)?;
     // Claim token encryption
     m.add_function(wrap_pyfunction!(encrypt_claim_secret, m)?)?;

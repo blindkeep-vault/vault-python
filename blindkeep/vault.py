@@ -27,6 +27,7 @@ Usage::
 import base64
 import json
 import logging
+import mimetypes
 import os
 from pathlib import Path
 from typing import Any
@@ -377,43 +378,29 @@ class Vault:
             file_data = path_or_data
             filename = filename or "file"
 
-        # Generate keys
-        item_key = _crypto.generate_random_key()
-        file_key = _crypto.generate_random_key()
+        # The format vault-ui and vault-cli write (#361): the file blob holds
+        # the padded file bytes, and the envelope carries the file blob's key.
+        prepared = _crypto.prepare_file_item(
+            self._master_key,
+            self.user_id,
+            label,
+            filename,
+            mimetypes.guess_type(filename)[0] or "application/octet-stream",
+            file_data,
+        )
+        file_blob = bytes(prepared["encrypted_file"])
 
-        # Encrypt file blob with its own key
-        envelope = _build_envelope(filename, file_data)
-        padded = _pad_plaintext(envelope)
-        blob_aad = f"item:{self.user_id}".encode()
-        enc_file = _crypto.encrypt_v1(file_key, padded, blob_aad)
-        file_blob = b"\x01" + enc_file["nonce"] + enc_file["ciphertext"]
-
-        # Upload file blob
         upload = self._client.get_upload_url(size_bytes=len(file_blob))
         self._client.upload_blob(upload["upload_url"], file_blob)
 
-        # Wrap file key inside the metadata envelope
-        file_key_enc = _crypto.encrypt_v1(item_key, file_key, f"filekey:{self.user_id}".encode())
-
-        # Build metadata SecretBlob and wrap the item key
-        meta = {
-            "name": label,
-            "item_type": "document",
-            "filename": filename,
-            "file_size": len(file_data),
-            "file_wrapped_key": list(file_key_enc["ciphertext"]),
-            "file_nonce": list(file_key_enc["nonce"]),
-        }
-        meta_json = json.dumps(meta).encode()
-        padded_meta = _pad_plaintext(meta_json)
-        blob_b64, wrapped_key, nonce = self._encrypt_and_wrap(item_key, padded_meta)
-
+        # The envelope goes inline and the file blob by `file_blob_key`.
+        # Sending the upload as `s3_key` too made the server store the file
+        # blob in the envelope's place, so the item never listed.
         item = self._client.create_item(
-            wrapped_key=wrapped_key,
-            nonce=nonce,
-            encrypted_blob=blob_b64,
+            wrapped_key=list(prepared["wrapped_key"]),
+            nonce=list(prepared["nonce"]),
+            encrypted_blob=prepared["envelope_b64"],
             item_type="encrypted",
-            s3_key=upload["s3_key"],
             size_bytes=len(file_blob),
             file_blob_key=upload["s3_key"],
         )
@@ -442,22 +429,21 @@ class Vault:
         if not blob.get("filename"):
             raise VaultError(f"'{label}' is not a file item")
 
-        # Unwrap file key from metadata
-        file_wrapped_key = bytes(blob["file_wrapped_key"])
-        file_nonce = bytes(blob["file_nonce"])
-        item_key = self._unwrap_item_key_for(item_id)
-        file_key = _crypto.decrypt_auto(
-            item_key,
-            file_wrapped_key,
-            file_nonce,
-            f"filekey:{self.user_id}".encode(),
-        )
+        if not blob.get("file_wrapped_key") or not blob.get("file_nonce"):
+            raise VaultError(f"'{label}' has no file key")
 
-        # Download and decrypt file blob
+        # The file key is wrapped under the enc key, as vault-ui and vault-cli
+        # wrap it; the blob holds the padded file bytes.
+        file_key = _crypto.decrypt_auto(
+            self._enc_key,
+            bytes(blob["file_wrapped_key"]),
+            bytes(blob["file_nonce"]),
+            f"wrap:{self.user_id}".encode(),
+        )
         raw = self._client.get_item_blob(item_id)
         file_blob = base64.b64decode(raw) if _looks_base64(raw) else raw
-        plaintext = _decrypt_blob(file_blob, file_key, self.user_id)
-        filename, file_data = _parse_envelope(plaintext)
+        file_data = _decrypt_blob(file_blob, file_key, self.user_id)
+        filename = blob["filename"]
 
         if output:
             Path(output).write_bytes(file_data)
@@ -548,15 +534,14 @@ class Vault:
         Returns:
             A ``(grant_id, share_url)`` tuple.
         """
-        item_id, _ = self._find_item(label)
+        item_id, blob = self._find_item(label)
         item_key = self._unwrap_item_key_for(item_id)
 
-        # Check for file key
-        item = self._client.get_item(item_id)
+        # A file item's envelope carries its file key; the item row doesn't.
         file_key = None
-        if item.get("file_blob_key"):
-            file_wk = bytes(item["file_wrapped_key"])
-            file_nonce = bytes(item["file_nonce"])
+        if blob.get("file_wrapped_key") and blob.get("file_nonce"):
+            file_wk = bytes(blob["file_wrapped_key"])
+            file_nonce = bytes(blob["file_nonce"])
             wrap_aad = f"wrap:{self.user_id}".encode()
             file_key = _crypto.decrypt_auto(self._enc_key, file_wk, file_nonce, wrap_aad)
 

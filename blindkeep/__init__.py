@@ -34,6 +34,7 @@ from blindkeep.blindkeep import (  # type: ignore[import]
     parse_drop_input,
     parse_envelope_native,
     parse_grant_url,
+    prepare_file_item,
     prepare_link_grant,
     prepare_login,
     prepare_password_change,
@@ -102,6 +103,7 @@ __all__ = [
     "decrypt_drop_blob",
     "decrypt_drop_item",
     # Account keys
+    "prepare_file_item",
     "prepare_registration",
     "prepare_login",
     "prepare_password_change",

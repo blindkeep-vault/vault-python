@@ -278,10 +278,29 @@ def decrypt_inline_envelope(
     item_key: bytes,
     encrypted_blob_b64: str,
     user_id: str,
-) -> dict[str, bytes | str | int] | None:
+) -> dict[str, bytes | str | int | None] | None:
     """Decrypt an inline envelope and return its SecretBlob fields.
 
+    File items also carry ``file_wrapped_key`` and ``file_nonce``, the
+    file blob's key wrapped under the user's enc key; secrets carry
+    ``None`` for both.
+
     Returns ``None`` if the envelope cannot be parsed."""
+    ...
+
+def prepare_file_item(
+    master_key: bytes,
+    user_id: str,
+    label: str,
+    filename: str,
+    mime_type: str,
+    file_data: bytes,
+) -> dict[str, bytes | str]:
+    """Encrypt a file item in the format every client reads.
+
+    Returns ``{envelope_b64, wrapped_key, nonce, encrypted_file}``: upload
+    ``encrypted_file`` and send the rest to ``POST /items`` with the
+    upload's key as ``file_blob_key``."""
     ...
 
 # ── Claim token encryption (AES-256-GCM) ─────────────────────────────────
