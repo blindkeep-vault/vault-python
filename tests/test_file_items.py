@@ -129,3 +129,15 @@ def test_grant_link_on_a_file_item_carries_the_file_key():
     assert grant_id == "g1"
     assert sent["body"]["file_wrapped_key"]
     assert base64.urlsafe_b64decode(url.rsplit("/", 1)[1] + "==")
+
+
+def test_unpad_plaintext_is_strict():
+    # #267 phase 5: no reader falls back to unpadded bytes any more.
+    padded = blindkeep.pad_plaintext(b"payload")
+    assert blindkeep.unpad_plaintext(padded) == b"payload"
+    for unpadded in (b'{"name":"old"}', b"\x00\x00\x00\x20ftypisom" + b"\xab" * 3000):
+        try:
+            blindkeep.unpad_plaintext(unpadded)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted unpadded input {unpadded[:12]!r}")

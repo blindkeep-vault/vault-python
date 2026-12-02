@@ -150,7 +150,10 @@ def pad_plaintext(data: bytes) -> bytes:
     ...
 
 def unpad_plaintext(data: bytes) -> bytes:
-    """Remove padding added by :func:`pad_plaintext`."""
+    """Remove padding added by :func:`pad_plaintext`.
+
+    Raises ``ValueError`` unless *data* is exactly what :func:`pad_plaintext`
+    writes. Before #267 it returned unpadded input unchanged."""
     ...
 
 # ── Drops (anonymous file sharing) ───────────────────────────────────────

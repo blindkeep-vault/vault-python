@@ -2017,7 +2017,6 @@ def _looks_base64(data: bytes) -> bool:
 # ── Padding (native Rust via PyO3) ──────────────────────────────────────
 
 _pad_plaintext = _crypto.pad_plaintext
-_unpad = _crypto.unpad_plaintext
 
 
 # ── Envelope (matches vault-core) ───────────────────────────────────────

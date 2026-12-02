@@ -366,9 +366,12 @@ fn pad_plaintext<'py>(py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
     PyBytes::new(py, &padded)
 }
 
+/// Strict since #267 phase 5: raises `ValueError` unless `data` is exactly
+/// what `pad_plaintext` writes. It used to return unpadded input unchanged.
 #[pyfunction]
-fn unpad_plaintext<'py>(py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
-    PyBytes::new(py, &bindings::unpad_plaintext_impl(data))
+fn unpad_plaintext<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    let payload = bindings::unpad_plaintext_strict_impl(data).map_err(PyValueError::new_err)?;
+    Ok(PyBytes::new(py, &payload))
 }
 
 // ── Drops ───────────────────────────────────────────────────────────────
