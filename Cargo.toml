@@ -2,6 +2,8 @@
 name = "vault-python"
 version = "0.1.1"
 edition = "2021"
+# Ships as a Python wheel (maturin), not to crates.io.
+publish = false
 
 # Mark this crate as its own workspace root so cargo does not walk up the
 # directory tree looking for a parent. Needed inside git worktrees nested
