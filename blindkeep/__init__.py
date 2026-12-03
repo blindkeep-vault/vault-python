@@ -49,6 +49,7 @@ from blindkeep.blindkeep import (  # type: ignore[import]
     unwrap_key_v1,
     unwrap_link_grant_key,
     unwrap_master_key_from_encrypted,
+    verify_certificate_offline,
     verify_inclusion,
     verify_notarization,
     wrap_drop_key,
@@ -85,6 +86,7 @@ __all__ = [
     "check_policy",
     "sha256",
     "verify_notarization",
+    "verify_certificate_offline",
     # Event log / Merkle
     "canonical_json_bytes",
     "leaf_hash",

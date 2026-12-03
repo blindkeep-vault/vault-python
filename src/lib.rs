@@ -298,6 +298,49 @@ fn verify_notarization(
     ))
 }
 
+/// Verify a notarization or event-log certificate offline: its signature,
+/// its Merkle inclusion proof, and that a trusted notary key signed it.
+///
+/// `certificate` is the certificate as a JSON string. `trusted_keys` are
+/// 32-byte Ed25519 public keys to trust as current; when omitted, the
+/// BlindKeep notary keys built into vault-core are used. Raises `ValueError`
+/// if the certificate can't be read.
+#[pyfunction]
+#[pyo3(signature = (certificate, trusted_keys=None))]
+fn verify_certificate_offline(
+    py: Python<'_>,
+    certificate: &str,
+    trusted_keys: Option<Vec<Vec<u8>>>,
+) -> PyResult<Py<PyDict>> {
+    use vault_core::notary::{self, TrustedKey};
+
+    let cert: serde_json::Value = serde_json::from_str(certificate)
+        .map_err(|e| PyValueError::new_err(format!("invalid JSON: {e}")))?;
+    let trusted = match trusted_keys {
+        None => notary::builtin_keys(),
+        Some(keys) => keys
+            .iter()
+            .map(|k| to_key32(k, "trusted_keys").map(|pk| TrustedKey::current(*pk)))
+            .collect::<PyResult<Vec<_>>>()?,
+    };
+    let report = notary::verify_certificate(&cert, &trusted)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let as_str = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
+
+    let dict = PyDict::new(py);
+    dict.set_item("kind", report.kind)?;
+    dict.set_item("verdict", as_str(serde_json::json!(report.verdict)))?;
+    dict.set_item("valid", report.verdict == notary::Verdict::Valid)?;
+    dict.set_item("signature", report.signature)?;
+    dict.set_item("inclusion", report.inclusion)?;
+    dict.set_item("key_status", as_str(serde_json::json!(report.key_status)))?;
+    dict.set_item("key_id", report.key_id)?;
+    dict.set_item("key_in_validity", report.key_in_validity)?;
+    dict.set_item("revoked_at", report.revoked_at)?;
+    dict.set_item("anchors", report.anchors)?;
+    Ok(dict.into())
+}
+
 // ── Event log / Merkle ──────────────────────────────────────────────────
 
 /// Canonicalize a JSON value to deterministic bytes per the BlindKeep
@@ -1035,6 +1078,7 @@ fn blindkeep(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(check_policy, m)?)?;
     m.add_function(wrap_pyfunction!(sha256, m)?)?;
     m.add_function(wrap_pyfunction!(verify_notarization, m)?)?;
+    m.add_function(wrap_pyfunction!(verify_certificate_offline, m)?)?;
     // Event log / Merkle
     m.add_function(wrap_pyfunction!(canonical_json_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(merkle_leaf_hash, m)?)?;

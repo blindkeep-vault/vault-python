@@ -206,6 +206,7 @@ class CertificateResponse(TypedDict):
     inclusion_proof: list[str]
     signature: str
     signing_key: str
+    key_id: str
     anchors: list[dict[str, Any]]
 
 
@@ -214,13 +215,22 @@ class VerifyChecks(TypedDict):
 
     signature: bool
     inclusion: bool
+    key_known: bool
+    key_status: str
+    """`current`, `retired`, `revoked` or `unknown`."""
+    key_in_validity: Optional[bool]
+    anchored_before_revocation: Optional[bool]
     key_matches: bool
+    """Whether the key is the server's current key. Kept for older clients."""
 
 
 class VerifyResult(TypedDict):
     """Result of verifying a notarization certificate."""
 
     valid: bool
+    status: str
+    """`valid`, `invalid` or `unverifiable`."""
+    key_id: Optional[str]
     checks: VerifyChecks
 
 
@@ -228,6 +238,7 @@ class NotaryKeyResponse(TypedDict):
     """The notary's public signing key."""
 
     public_key: str
+    key_id: str
     algorithm: str
 
 
@@ -288,6 +299,7 @@ class EventLogProofResponse(TypedDict):
     inclusion_proof: list[str]
     server_signature: str
     signing_key: str
+    key_id: str
     anchors: list[dict[str, Any]]
 
 

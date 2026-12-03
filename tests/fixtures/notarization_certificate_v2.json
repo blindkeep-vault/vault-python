@@ -1,0 +1,22 @@
+{
+  "anchors": [],
+  "blob_hash": "4a502cbd00b4de30473f269af0029d5db1bbe060ea7d9e87a594e892a748ec99",
+  "content_hash": "1a0227b5231e03bf9b6d906e9a10d4e0356214934a3abda7aae838f3ae801b8c",
+  "event_type": "item",
+  "inclusion_proof": [
+    "e8262b349f2587519ea67e202dd76bcf6d7a141f9aea3de0335dd7f12b451382",
+    "7959ef08ed1cac6a1c18f27f910fdf765e083b8024371ba3b31120e5eca07d7f",
+    "3cc1b7bf7c7b363399a068db204fee499b5f5d5e1d3871be36392f5e6e2bb507",
+    "b44c970af231eae89a855c10444cd51dd0ff185ffe62d3ebb923eeb124862312"
+  ],
+  "key_id": "e62203dbd25df400",
+  "notarization_id": "9ea30568-e55b-43a7-b19e-9871018eac4f",
+  "signature": "bxGJftCjmKGDdaO+EnynCQxDS4Or5FBiesgSfTivTGcRYok8Sj4HWYrdXUdxK1aL9XoKPkYAZzATtinx9XxjBQ==",
+  "signing_key": "stMb1ECoQRBr0ETp42+yTleLDjHPVGOdC82xcN6W4Jk=",
+  "timestamp": "2026-12-03T11:32:16.449469+00:00",
+  "timestamp_millis": 1796297536449,
+  "tree_index": 2181,
+  "tree_root": "75d3837e038ea4f2a3c74226a00085dad9f1ad9179e22a072bd454aa6b53828b",
+  "tree_size": 2182,
+  "version": 2
+}

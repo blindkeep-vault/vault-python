@@ -6,6 +6,8 @@ on the native module — see ``test_native_stub_matches_native_module`` in
 ``tests/test_blindkeep.py`` for the drift guard.
 """
 
+from typing import Any
+
 # ── Key derivation ───────────────────────────────────────────────────────
 
 def derive_key(password: str, salt: bytes) -> bytes:
@@ -111,6 +113,25 @@ def verify_notarization(
     blob_hash: bytes | None = None,
 ) -> bool:
     """Verify an Ed25519 notarization signature over (content_hash, blob_hash, ts, tree_root)."""
+    ...
+
+def verify_certificate_offline(
+    certificate: str,
+    trusted_keys: list[bytes] | None = None,
+) -> dict[str, Any]:
+    """Verify a notarization or event-log certificate offline.
+
+    Checks the Ed25519 signature, the Merkle inclusion proof, and that a
+    trusted notary key signed it. `certificate` is the certificate as JSON.
+    `trusted_keys` are 32-byte Ed25519 public keys to trust as current; when
+    omitted, the BlindKeep notary keys built into the SDK are used.
+
+    Returns a dict with `valid`, `verdict` (`valid`, `invalid` or
+    `unverifiable`), `kind`, `signature`, `inclusion`, `key_status`
+    (`current`, `retired`, `revoked` or `unknown`), `key_id`,
+    `key_in_validity`, `revoked_at` and `anchors`. Raises `ValueError` if the
+    certificate can't be read.
+    """
     ...
 
 # ── Event log / Merkle ───────────────────────────────────────────────────

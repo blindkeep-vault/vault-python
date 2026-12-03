@@ -904,7 +904,11 @@ class VaultClient(_VaultClientBase):
         return self._json(self._get(f"/notarizations/{notarization_id}/certificate"))
 
     def verify_certificate(self, cert: dict[str, Any]) -> VerifyResult:
-        """Verify a notarization certificate (no auth required).
+        """Verify a notarization certificate on the server (no auth required).
+
+        To verify without trusting the server, use
+        `blindkeep.verify_certificate_offline`, which checks the key against
+        the notary keys built into the SDK.
 
         Args:
             cert: Certificate dict as returned by
@@ -1029,8 +1033,8 @@ class VaultClient(_VaultClientBase):
         """Fetch the inclusion-proof certificate for an entry.
 
         The cert mirrors the notarization-certificate shape so the same
-        offline verifier can consume both. Use `verify_inclusion` and
-        `verify_notarization` to check it without server round-trips.
+        offline verifier can consume both. Use `verify_certificate_offline`
+        to check it without a server round-trip.
         """
         return self._json(self._get(f"/event-logs/{log_id}/entries/{seq}/proof"))
 

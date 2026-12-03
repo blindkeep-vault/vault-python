@@ -497,3 +497,50 @@ def test_password_change_keeps_master_and_private_key():
         master, change["encrypted_private_key"], "user-1"
     )
     assert private == reg["private_key"]
+
+
+# ── Offline certificate verification (#110) ──────────────────────────────
+
+# A version 2 notarization certificate with a blob hash, issued by a dev
+# server signing with BlindKeep notary key e62203dbd25df400.
+_CERT_PATH = __import__("pathlib").Path(__file__).parent / "fixtures" / "notarization_certificate_v2.json"
+
+
+def _cert() -> dict:
+    return json.loads(_CERT_PATH.read_text())
+
+
+def test_offline_verify_accepts_builtin_key():
+    r = blindkeep.verify_certificate_offline(json.dumps(_cert()))
+    assert r["valid"] is True
+    assert r["verdict"] == "valid"
+    assert r["kind"] == "notarization"
+    assert r["signature"] and r["inclusion"]
+    assert r["key_status"] == "current"
+    assert r["key_id"] == "e62203dbd25df400"
+
+
+def test_offline_verify_rejects_untrusted_key():
+    r = blindkeep.verify_certificate_offline(json.dumps(_cert()), [bytes(range(32))])
+    assert r["valid"] is False
+    assert r["signature"] and r["inclusion"]
+    assert r["key_status"] == "unknown"
+
+
+def test_offline_verify_checks_blob_hash_and_proof():
+    cert = _cert()
+    cert["blob_hash"] = None
+    r = blindkeep.verify_certificate_offline(json.dumps(cert))
+    assert not r["signature"] and not r["inclusion"] and r["verdict"] == "invalid"
+
+    cert = _cert()
+    cert["inclusion_proof"][0] = "ab" * 32
+    r = blindkeep.verify_certificate_offline(json.dumps(cert))
+    assert r["signature"] and not r["inclusion"] and r["valid"] is False
+
+
+def test_offline_verify_unreadable_certificate_raises():
+    cert = _cert()
+    cert["tree_root"] = "zz"
+    with pytest.raises(ValueError, match="tree_root"):
+        blindkeep.verify_certificate_offline(json.dumps(cert))

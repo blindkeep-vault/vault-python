@@ -155,9 +155,21 @@ blindkeep.check_policy(policy, view_count=0, operation="read")  # True
 blindkeep.check_policy(policy, view_count=10, operation="read")  # False
 ```
 
+#### `verify_certificate_offline(certificate: str, trusted_keys: list[bytes] | None = None) -> dict`
+
+Verify a notarization or event-log certificate without the server. It checks the Ed25519 signature, the Merkle inclusion proof, and that a BlindKeep notary key signed it. The keys come from the list built into the SDK. To verify certificates from a self-hosted server, pass its key as `trusted_keys`.
+
+```python
+cert = client.get_certificate(notarization_id)
+report = blindkeep.verify_certificate_offline(json.dumps(cert))
+report["valid"]       # True only when every check passes
+report["verdict"]     # "valid", "invalid", or "unverifiable" (revoked key)
+report["key_status"]  # "current", "retired", "revoked", or "unknown"
+```
+
 #### `verify_notarization(pubkey: bytes, content_hash: bytes, timestamp_millis: int, tree_root: bytes, signature: bytes) -> bool`
 
-Verify an Ed25519 notarization signature. Uses strict verification to reject malleable signatures.
+Verify only the Ed25519 signature, under a key you supply. Prefer `verify_certificate_offline`, which also checks the proof and the key. Uses strict verification to reject malleable signatures.
 
 ```python
 valid = blindkeep.verify_notarization(
