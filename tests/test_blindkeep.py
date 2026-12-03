@@ -510,13 +510,15 @@ def _cert() -> dict:
     return json.loads(_CERT_PATH.read_text())
 
 
-def test_offline_verify_accepts_builtin_key():
+def test_offline_verify_accepts_retired_builtin_key():
     r = blindkeep.verify_certificate_offline(json.dumps(_cert()))
     assert r["valid"] is True
     assert r["verdict"] == "valid"
     assert r["kind"] == "notarization"
     assert r["signature"] and r["inclusion"]
-    assert r["key_status"] == "current"
+    # e62203dbd25df400 was retired on 2026-12-03, after this certificate was
+    # signed, so it's still valid.
+    assert r["key_status"] == "retired"
     assert r["key_id"] == "e62203dbd25df400"
 
 
